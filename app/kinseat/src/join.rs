@@ -441,17 +441,24 @@ impl Panel {
                                     });
                                 }
                             }
+                            let create_button = if ready.is_empty() {
+                                egui::Button::new(theme::text(
+                                    "Créer une place",
+                                    13.5,
+                                    theme::ON_ACCENT,
+                                ))
+                                .fill(theme::ACCENT)
+                            } else {
+                                egui::Button::new(theme::text(
+                                    "Créer une place",
+                                    13.5,
+                                    theme::PRIMARY,
+                                ))
+                                .fill(theme::SURFACE)
+                                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                            };
                             if ui
-                                .add(
-                                    egui::Button::new(theme::text(
-                                        "Créer une place",
-                                        13.5,
-                                        theme::PRIMARY,
-                                    ))
-                                    .fill(theme::SURFACE)
-                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-                                    .corner_radius(egui::CornerRadius::same(8)),
-                                )
+                                .add(create_button.corner_radius(egui::CornerRadius::same(8)))
                                 .clicked()
                             {
                                 actions.push(Action::CreateSeat {

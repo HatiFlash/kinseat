@@ -155,6 +155,13 @@ pub fn gauge(
             egui::StrokeKind::Inside,
         );
         let fill_w = (bar_rect.width() * value).max(0.0);
+        let budget_hint = "Budget projeté par rapport à la VRAM attribuable ; le choix seul est comparé à la VRAM libre";
+        let bar_response = ui.interact(
+            bar_rect,
+            ui.id().with("vram-projected-hint"),
+            egui::Sense::hover(),
+        );
+        bar_response.on_hover_text(budget_hint);
         if fill_w > 1.0 {
             let fill_rect =
                 egui::Rect::from_min_size(bar_rect.min, egui::vec2(fill_w, bar_rect.height()));

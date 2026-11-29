@@ -199,8 +199,12 @@ impl Client {
                                         _ => self.screen = Screen::Search,
                                     }
                                     if let Some(notice) = &self.notice {
-                                        space(ui, 10.0);
-                                        text(ui, notice, 13.0, t::ACCENT);
+                                        if !(self.screen == Screen::Search
+                                            && notice == MOONLIGHT_MISSING)
+                                        {
+                                            space(ui, 10.0);
+                                            text(ui, notice, 13.0, t::ACCENT);
+                                        }
                                     }
                                 });
                             });
@@ -230,6 +234,10 @@ impl Client {
                 .or(Some(0))
         };
         let stacked = ui.ctx().screen_rect().width() < 900.0 || ui.available_width() < 720.0;
+        if self.notice.as_deref() == Some(MOONLIGHT_MISSING) {
+            feedback(ui, &Some((false, MOONLIGHT_MISSING.to_string())));
+            space(ui, 8.0);
+        }
         let reduced = self.settings.reduced_motion;
         let mut clicked_host = None;
         let mut open_manual = false;
