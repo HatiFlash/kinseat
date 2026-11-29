@@ -64,22 +64,35 @@ fn drawer_progress(ctx: &egui::Context, open: bool, reduced: bool) -> f32 {
     progress
 }
 
-fn fact(ui: &mut egui::Ui, label: &str, value: &str, width: f32) {
-    egui::Frame::new()
+const DRAWER_W: f32 = 340.0;
+const DRAWER_MARGIN: f32 = 12.0;
+const DRAWER_INNER_W: f32 = DRAWER_W - DRAWER_MARGIN * 2.0;
+
+fn fact(ui: &mut egui::Ui, label: &str, value: &str, width: f32, height: f32) {
+    let display = if value.is_empty() { "—" } else { value };
+    let pad = 10.0;
+    let inner_w = (width - pad * 2.0).max(0.0);
+    let inner_h = (height - pad * 2.0).max(0.0);
+    let frame = egui::Frame::new()
         .fill(t::SURFACE)
         .stroke(egui::Stroke::new(1.0_f32, t::BORDER))
         .corner_radius(10)
-        .inner_margin(10.0)
+        .inner_margin(pad)
         .show(ui, |ui| {
-            ui.set_width(width - 20.0);
-            ui.set_min_height(52.0);
-            ui.label(t::text(label, 10.0, t::FAINT));
-            ui.label(t::mono(
-                if value.is_empty() { "—" } else { value },
-                11.0,
-                t::PRIMARY,
-            ));
+            ui.allocate_ui_with_layout(
+                egui::vec2(inner_w, inner_h),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    ui.set_max_width(inner_w);
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.add(egui::Label::new(t::text(label, 10.0, t::FAINT)).truncate());
+                    ui.add(egui::Label::new(t::mono(display, 11.0, t::PRIMARY)).truncate());
+                },
+            );
         });
+    if !value.is_empty() {
+        frame.response.on_hover_text(value);
+    }
 }
 
 /// Tiroir complet : corps défilant + pied fixé en bas, sur `inner_height` points.
@@ -89,14 +102,16 @@ fn draw(
     actions: &std::sync::mpsc::Sender<stream_menu::Action>,
     inner_height: f32,
 ) {
-    const INNER: f32 = 316.0;
     let footer = if snapshot.state.confirm_quit {
         150.0
     } else {
-        96.0
+        90.0
     };
-    ui.set_width(INNER);
-    ui.set_height(inner_height);
+    ui.set_min_width(DRAWER_INNER_W);
+    ui.set_max_width(DRAWER_INNER_W);
+    ui.set_min_height(inner_height);
+    ui.set_max_height(inner_height);
+    let content_w = ui.available_width();
     let body = (inner_height - footer).max(120.0);
     egui::ScrollArea::vertical()
         .id_salt("stream-drawer-body")
@@ -104,52 +119,61 @@ fn draw(
         .min_scrolled_height(body)
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.set_width(INNER - 8.0);
-            draw_body(ui, snapshot, actions, INNER - 8.0);
+            ui.set_min_width(content_w);
+            ui.set_max_width(content_w);
+            draw_body(ui, snapshot, actions, content_w);
         });
     ui.add_space(8.0);
-    draw_footer(ui, snapshot, actions, INNER);
+    draw_footer(ui, snapshot, actions, content_w);
 }
 
 fn draw_body(
     ui: &mut egui::Ui,
     snapshot: &Snapshot,
     actions: &std::sync::mpsc::Sender<stream_menu::Action>,
-    inner: f32,
+    content_w: f32,
 ) {
-    let inner_w = inner;
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
-        t::emblem(ui.painter(), rect);
-        ui.label(t::title("Kinseat · Session", 16.0));
-        if let Some(latency) = &snapshot.latency {
-            egui::Frame::new()
-                .fill(t::OK_SOFT)
-                .corner_radius(12)
-                .inner_margin(4.0)
-                .show(ui, |ui| {
-                    ui.label(t::mono(latency, 10.0, t::OK));
+    ui.allocate_ui_with_layout(
+        egui::vec2(content_w, 28.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+            t::emblem(ui.painter(), rect);
+            ui.label(t::title("Kinseat · Session", 16.0));
+            if let Some(latency) = &snapshot.latency {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    egui::Frame::new()
+                        .fill(t::OK_SOFT)
+                        .corner_radius(12)
+                        .inner_margin(egui::Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.label(t::mono(latency, 10.0, t::OK));
+                        });
                 });
-        }
-    });
+            }
+        },
+    );
     ui.add_space(14.0);
-    let half = (inner_w - 8.0) / 2.0;
+    let gap = 8.0;
+    let tile_w = (content_w - gap) / 2.0;
+    let tile_h = 56.0;
     ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        fact(ui, "Place", snapshot.name.as_str(), half);
-        fact(ui, "PC hôte", snapshot.host.as_str(), half);
+        ui.spacing_mut().item_spacing.x = gap;
+        fact(ui, "Place", snapshot.name.as_str(), tile_w, tile_h);
+        fact(ui, "PC hôte", snapshot.host.as_str(), tile_w, tile_h);
     });
-    ui.add_space(8.0);
+    ui.add_space(gap);
     ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        fact(ui, "Durée", snapshot.elapsed.as_str(), half);
+        ui.spacing_mut().item_spacing.x = gap;
+        fact(ui, "Durée", snapshot.elapsed.as_str(), tile_w, tile_h);
+        fact(ui, "Profil", snapshot.profile.as_str(), tile_w, tile_h);
     });
-    ui.add_space(8.0);
-    fact(ui, "Profil", snapshot.profile.as_str(), inner_w);
-    ui.add_space(8.0);
+    ui.add_space(gap);
     if let Some(controllers) = &snapshot.controllers {
-        fact(ui, "Manettes", controllers, inner_w);
+        fact(ui, "Manettes", controllers, content_w, 54.0);
         ui.add_space(12.0);
+    } else {
+        ui.add_space(4.0);
     }
     ui.label(t::text("ACTIONS RAPIDES", 10.0, t::FAINT));
     ui.add_space(6.0);
@@ -165,19 +189,23 @@ fn draw_body(
             .iter()
             .find(|(keys, _)| keys.ends_with(key as char))
             .map_or("", |(keys, _)| *keys);
+        let row_inner_w = (content_w - 20.0).max(0.0);
         let frame = egui::Frame::new()
             .fill(t::SURFACE)
             .stroke(egui::Stroke::new(1.0_f32, t::BORDER))
             .corner_radius(10)
             .inner_margin(egui::Margin::symmetric(10, 8))
             .show(ui, |ui| {
-                ui.set_width(inner_w - 20.0);
-                ui.horizontal(|ui| {
-                    ui.label(t::text(title, 12.0, t::PRIMARY));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(t::mono(shortcut, 10.0, t::FAINT));
-                    });
-                });
+                ui.allocate_ui_with_layout(
+                    egui::vec2(row_inner_w, 18.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label(t::text(title, 12.0, t::PRIMARY));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(t::mono(shortcut, 10.0, t::FAINT));
+                        });
+                    },
+                );
             });
         if ui
             .interact(frame.response.rect, ui.id().with(key), egui::Sense::click())
@@ -189,7 +217,7 @@ fn draw_body(
     }
     if ui
         .add_sized(
-            [inner_w, 28.0],
+            [content_w, 28.0],
             egui::Button::new(t::text("Raccourcis clavier", 11.0, t::SECONDARY)),
         )
         .clicked()

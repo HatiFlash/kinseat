@@ -957,7 +957,13 @@ pub(crate) fn pairing_stepper(ui: &mut egui::Ui, steps: &[StepItem<'_>; 3], redu
 }
 fn picker(ui: &mut egui::Ui, caption: &str, value: &mut String, options: &[&str]) {
     ui.horizontal(|ui| {
-        ui.add_sized([210.0, 27.0], egui::Label::new(caption));
+        ui.allocate_ui_with_layout(
+            vec2(210.0, 27.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(caption);
+            },
+        );
         egui::ComboBox::from_id_salt(caption)
             .selected_text(value.as_str())
             .width(250.0)
@@ -2087,13 +2093,17 @@ impl Client {
                 }
             });
             ui.add_space(16.0);
+            let scroll_h = (ui.ctx().screen_rect().bottom() - ui.cursor().top() - 24.0).max(300.0);
             egui::ScrollArea::vertical()
                 .id_salt("settings")
-                .max_height((ui.ctx().screen_rect().height() - 215.0).max(300.0))
+                .max_height(scroll_h)
+                .min_scrolled_height(scroll_h)
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
                     card(ui, |ui| {
                         // Garde une marge à droite : la carte occupe la place restante, 650 px au plus.
                         ui.set_width((ui.available_width() - 48.0).clamp(420.0, 650.0));
+                        ui.set_min_height((scroll_h - 52.0).max(0.0));
                         section(ui, CATEGORIES[self.category]);
                         space(ui, 15.0);
                         let before = self.settings.clone();
@@ -2255,7 +2265,17 @@ impl Client {
                                 space(ui, 6.0);
                                 for (keys, name) in STREAM_SHORTCUTS {
                                     ui.horizontal(|ui| {
-                                        ui.add_sized([230.0, 28.0], egui::Label::new(egui::RichText::new(keys).size(14.0).color(t::PRIMARY)));
+                                        ui.allocate_ui_with_layout(
+                                            vec2(230.0, 28.0),
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    egui::RichText::new(keys)
+                                                        .size(14.0)
+                                                        .color(t::PRIMARY),
+                                                );
+                                            },
+                                        );
                                         ui.label(egui::RichText::new(name).size(14.0).color(t::SECONDARY));
                                     });
                                 }
@@ -2301,7 +2321,13 @@ impl Client {
                                     ("Réseau", self.device.network.as_str()),
                                 ] {
                                     ui.horizontal(|ui| {
-                                        ui.add_sized([180.0, 27.0], egui::Label::new(k));
+                                        ui.allocate_ui_with_layout(
+                                            vec2(180.0, 27.0),
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                ui.label(k);
+                                            },
+                                        );
                                         text(ui, v, 14.0, t::SECONDARY);
                                     });
                                 }
