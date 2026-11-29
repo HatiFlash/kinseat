@@ -794,5 +794,3 @@ pub fn choice_button(selected: bool, label: impl Into<String>) -> egui::Button<'
         egui::Button::new(label)
     }
 }
-
-
