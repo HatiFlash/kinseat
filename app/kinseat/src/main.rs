@@ -1796,6 +1796,13 @@ impl Kinseat {
             .find(|s| s.id == seat)
             .map(|s| s.account_name.as_str())
             .unwrap_or("Membre inconnu");
+        // Entrée programme la fin de session, sauf si un bouton ou un champ a le focus clavier.
+        if !self.preview_modal.is_closing()
+            && ctx.input(|i| i.key_pressed(egui::Key::Enter))
+            && ctx.memory(|m| m.focused().is_none())
+        {
+            schedule = true;
+        }
         let screen = ctx.screen_rect().size();
         let modal_state = self.preview_modal.show(
             ctx,
