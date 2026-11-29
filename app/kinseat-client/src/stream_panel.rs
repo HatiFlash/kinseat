@@ -83,7 +83,8 @@ fn fact(ui: &mut egui::Ui, label: &str, value: &str, width: f32, height: f32) {
                 egui::vec2(inner_w, inner_h),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
-                    ui.set_max_width(inner_w);
+                    ui.set_min_size(egui::vec2(inner_w, inner_h));
+                    ui.set_max_size(egui::vec2(inner_w, inner_h));
                     ui.spacing_mut().item_spacing.y = 4.0;
                     ui.add(egui::Label::new(t::text(label, 10.0, t::FAINT)).truncate());
                     ui.add(egui::Label::new(t::mono(display, 11.0, t::PRIMARY)).truncate());
