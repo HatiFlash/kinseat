@@ -2082,7 +2082,7 @@ impl Kinseat {
                     ui.add_space(12.0);
                     let free: Vec<String> = self.accounts.as_deref().unwrap_or_default().iter()
                         .filter(|a| a.is_managed && !a.has_seat).map(|a| a.username.clone()).collect();
-                    let max_body = (screen.height() - 240.0).max(200.0);
+                    let max_body = (ctx.screen_rect().height() - 240.0).max(200.0);
                     // Hauteur du corps fixée d'emblée (contenu mesuré à l'image précédente, sinon
                     // maximum) : sans cela la zone défilante grandit de ~50 px par image et les
                     // boutons du bas restent sans place tant que la fenêtre n'a pas fini de se
@@ -2188,7 +2188,7 @@ impl Kinseat {
                         let can_submit = !self.seat_pending && ready;
                         if ui.add_enabled(can_submit,
                             egui::Button::new(theme::text(label, 14.0, theme::ON_ACCENT)).fill(theme::ACCENT)).clicked()
-                            || (keys.enter && can_submit) { submit = true; }
+                            || (ctx.input(|i| i.key_pressed(egui::Key::Enter)) && can_submit) { submit = true; }
                     });
                 },
             );

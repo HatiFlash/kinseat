@@ -453,7 +453,6 @@ impl Panel {
                                     .corner_radius(egui::CornerRadius::same(8)),
                                 )
                                 .clicked()
-                                || keys.enter
                             {
                                 actions.push(Action::CreateSeat {
                                     request_id: request.id.clone(),

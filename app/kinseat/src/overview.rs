@@ -619,19 +619,6 @@ fn draw_preview_thumbnail(ui: &mut egui::Ui, seat: &Seat) -> bool {
         specs,
         FontId::monospace(12.0),
         t::SECONDARY,
-        inner.width() * 0.65,
-    );
-    let accent = if m.ratio >= 0.9 { t::WARN } else { m.color };
-    p.text(
-        pos2(inner.right(), inner.top() + 7.0),
-        Align2::RIGHT_CENTER,
-        &m.value,
-        t::title_font(12.5),
-        if m.ratio >= 0.85 { t::WARN } else { t::PRIMARY },
-    );
-    let bar = Rect::from_min_size(
-        pos2(inner.left(), inner.bottom() - 8.0),
-        vec2(inner.width(), 6.0),
     );
 
     let badge_text = "Cliquer pour ouvrir l'aperçu complet";
