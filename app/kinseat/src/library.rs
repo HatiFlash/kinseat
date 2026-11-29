@@ -512,7 +512,7 @@ impl Panel {
                             let allowed = game.assigned_to.contains(&account.username);
                             let (pill_text, pill_fill, pill_stroke) = if allowed {
                                 (
-                                    t::text(format!("✓ {}", account.username), 12.5, t::ON_ACCENT),
+                                    t::text(account.username.clone(), 12.5, t::ON_ACCENT),
                                     t::ACCENT,
                                     egui::Stroke::NONE,
                                 )

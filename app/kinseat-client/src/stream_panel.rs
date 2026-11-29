@@ -82,13 +82,42 @@ fn fact(ui: &mut egui::Ui, label: &str, value: &str, width: f32) {
         });
 }
 
+/// Tiroir complet : corps défilant + pied fixé en bas, sur `inner_height` points.
 fn draw(
     ui: &mut egui::Ui,
     snapshot: &Snapshot,
     actions: &std::sync::mpsc::Sender<stream_menu::Action>,
+    inner_height: f32,
 ) {
     const INNER: f32 = 316.0;
+    let footer = if snapshot.state.confirm_quit {
+        150.0
+    } else {
+        96.0
+    };
     ui.set_width(INNER);
+    ui.set_height(inner_height);
+    let body = (inner_height - footer).max(120.0);
+    egui::ScrollArea::vertical()
+        .id_salt("stream-drawer-body")
+        .max_height(body)
+        .min_scrolled_height(body)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.set_width(INNER - 8.0);
+            draw_body(ui, snapshot, actions, INNER - 8.0);
+        });
+    ui.add_space(8.0);
+    draw_footer(ui, snapshot, actions, INNER);
+}
+
+fn draw_body(
+    ui: &mut egui::Ui,
+    snapshot: &Snapshot,
+    actions: &std::sync::mpsc::Sender<stream_menu::Action>,
+    inner: f32,
+) {
+    let inner_w = inner;
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
         t::emblem(ui.painter(), rect);
@@ -104,32 +133,22 @@ fn draw(
         }
     });
     ui.add_space(14.0);
-    let half = (INNER - 8.0) / 2.0;
-    for row in [
-        [
-            ("Place", snapshot.name.as_str()),
-            ("PC hôte", snapshot.host.as_str()),
-        ],
-        [
-            ("Durée", snapshot.elapsed.as_str()),
-            ("Profil", snapshot.profile.as_str()),
-        ],
-    ] {
-        ui.horizontal(|ui| {
-            ui.set_width(INNER);
-            ui.spacing_mut().item_spacing.x = 8.0;
-            for (label, value) in row {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(half, 74.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| fact(ui, label, value, half),
-                );
-            }
-        });
-        ui.add_space(8.0);
-    }
+    let half = (inner_w - 8.0) / 2.0;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        fact(ui, "Place", snapshot.name.as_str(), half);
+        fact(ui, "PC hôte", snapshot.host.as_str(), half);
+    });
+    ui.add_space(8.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        fact(ui, "Durée", snapshot.elapsed.as_str(), half);
+    });
+    ui.add_space(8.0);
+    fact(ui, "Profil", snapshot.profile.as_str(), inner_w);
+    ui.add_space(8.0);
     if let Some(controllers) = &snapshot.controllers {
-        fact(ui, "Manettes", controllers, INNER);
+        fact(ui, "Manettes", controllers, inner_w);
         ui.add_space(12.0);
     }
     ui.label(t::text("ACTIONS RAPIDES", 10.0, t::FAINT));
@@ -152,7 +171,7 @@ fn draw(
             .corner_radius(10)
             .inner_margin(egui::Margin::symmetric(10, 8))
             .show(ui, |ui| {
-                ui.set_width(INNER - 20.0);
+                ui.set_width(inner_w - 20.0);
                 ui.horizontal(|ui| {
                     ui.label(t::text(title, 12.0, t::PRIMARY));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -170,7 +189,7 @@ fn draw(
     }
     if ui
         .add_sized(
-            [INNER, 28.0],
+            [inner_w, 28.0],
             egui::Button::new(t::text("Raccourcis clavier", 11.0, t::SECONDARY)),
         )
         .clicked()
@@ -182,10 +201,17 @@ fn draw(
             ui.label(t::mono(format!("{keys}  {name}"), 10.0, t::SECONDARY));
         }
     }
-    ui.add_space(14.0);
+}
+
+fn draw_footer(
+    ui: &mut egui::Ui,
+    snapshot: &Snapshot,
+    actions: &std::sync::mpsc::Sender<stream_menu::Action>,
+    inner_w: f32,
+) {
     if ui
         .add_sized(
-            [INNER, 38.0],
+            [inner_w, 38.0],
             egui::Button::new(t::text("Reprendre le jeu (Alt+K)", 13.0, t::ON_ACCENT))
                 .fill(t::ACCENT)
                 .corner_radius(10),
@@ -198,7 +224,7 @@ fn draw(
     let quit = |ui: &mut egui::Ui, text: &str, action| {
         if ui
             .add_sized(
-                [INNER, 36.0],
+                [inner_w, 36.0],
                 egui::Button::new(t::text(text, 12.0, t::ERR))
                     .fill(t::ERR_SOFT)
                     .stroke(egui::Stroke::new(1.0_f32, t::ERR.gamma_multiply(0.35)))
@@ -213,7 +239,7 @@ fn draw(
         ui.label(t::text("Quitter ce flux ?", 12.0, t::ERR));
         quit(ui, "Confirmer la sortie", stream_menu::Action::Quit);
         if ui
-            .add_sized([INNER, 30.0], egui::Button::new("Annuler"))
+            .add_sized([inner_w, 30.0], egui::Button::new("Annuler"))
             .clicked()
         {
             let _ = actions.send(stream_menu::Action::CancelQuit);
@@ -428,9 +454,7 @@ impl Client {
                         .corner_radius(16)
                         .inner_margin(12.0)
                         .show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .max_height(screen.height() - 48.0)
-                                .show(ui, |ui| draw(ui, &snapshot, &tx));
+                            draw(ui, &snapshot, &tx, screen.height() - 48.0);
                         });
                 });
             return;
@@ -472,9 +496,7 @@ impl Client {
                                         .corner_radius(16)
                                         .inner_margin(12.0)
                                         .show(ui, |ui| {
-                                            egui::ScrollArea::vertical()
-                                                .max_height(height - 48.0)
-                                                .show(ui, |ui| draw(ui, &snapshot, &tx));
+                                            draw(ui, &snapshot, &tx, height - 48.0);
                                         });
                                 });
                             let _ = ui;

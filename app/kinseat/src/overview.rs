@@ -465,7 +465,7 @@ fn draw_host_load(ui: &mut egui::Ui, health: &Health, history: &LoadHistory) {
             let avail = ui.available_width();
             if avail >= 340.0 {
                 let tile_w = ((avail - gap * 2.0) / 3.0).floor().max(80.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     ui.allocate_ui_with_layout(
                         vec2(tile_w, 0.0),
@@ -678,6 +678,7 @@ fn draw_telemetry_tile(
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.set_min_height(66.0);
             ui.label(t::text(title, 11.0, t::FAINT));
             ui.add_space(4.0);
             if mono_value {
@@ -815,7 +816,7 @@ fn draw_inspector(
 
                 let gap = 10.0;
                 let tile_w = ((ui.available_width() - gap) * 0.5).floor().max(100.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     ui.allocate_ui_with_layout(
                         vec2(tile_w, 0.0),
@@ -861,7 +862,7 @@ fn draw_inspector(
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(t::mono(
-                                    format!("⏱ Fin dans {}", notice::clock(n.remaining())),
+                                    format!("Fin dans {}", notice::clock(n.remaining())),
                                     13.0,
                                     t::WARN,
                                 ));

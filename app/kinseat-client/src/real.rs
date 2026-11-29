@@ -531,7 +531,7 @@ impl Client {
         );
         if let Some(key) = pad_key {
             match key {
-                "⌫" => {
+                "←" => {
                     self.form.current.pop();
                 }
                 "OK" => clicked = true,
@@ -704,7 +704,7 @@ impl Client {
                     if self.playing || self.launching {
                         stop = wide_button(ui, "Arrêter", false);
                     } else if !game.is_empty() {
-                        launch = wide_button(ui, &format!("▶ Lancer {game}"), true);
+                        launch = wide_button(ui, &format!("Lancer {game}"), true);
                     }
                     settings = wide_button(ui, "Régler qualité & audio", false);
                 });

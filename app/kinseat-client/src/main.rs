@@ -226,13 +226,21 @@ pub(crate) fn split_stage(
         let gap = 16.0;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
+            let left_w = ((width - gap) * fraction).floor();
+            let right_w = (width - gap - left_w).floor();
             ui.vertical(|ui| {
-                ui.set_width((width - gap) * fraction);
-                panel_card(ui, left);
+                ui.set_width(left_w);
+                panel_card(ui, |ui| {
+                    ui.set_min_width(left_w - 42.0);
+                    left(ui);
+                });
             });
             ui.vertical(|ui| {
-                ui.set_width((width - gap) * (1.0 - fraction));
-                panel_card(ui, right);
+                ui.set_width(right_w);
+                panel_card(ui, |ui| {
+                    ui.set_min_width(right_w - 42.0);
+                    right(ui);
+                });
             });
         });
     }
@@ -330,7 +338,7 @@ pub(crate) fn numeric_pad(ui: &mut egui::Ui) -> Option<&'static str> {
         ["1", "2", "3"],
         ["4", "5", "6"],
         ["7", "8", "9"],
-        ["⌫", "0", "OK"],
+        ["←", "0", "OK"],
     ] {
         ui.horizontal(|ui| {
             for digit in row {
@@ -864,12 +872,13 @@ pub(crate) fn pairing_stepper(ui: &mut egui::Ui, steps: &[StepItem<'_>; 3], redu
                         StepState::Done => {
                             p.circle_filled(c, 12.0, t::OK_SOFT);
                             p.circle_stroke(c, 12.0, Stroke::new(1.2_f32, t::OK));
-                            p.text(
-                                c,
-                                Align2::CENTER_CENTER,
-                                "✓",
-                                egui::FontId::proportional(13.0),
-                                t::OK,
+                            p.line(
+                                vec![
+                                    c + vec2(-5.0, 0.5),
+                                    c + vec2(-1.5, 4.0),
+                                    c + vec2(5.0, -4.0),
+                                ],
+                                Stroke::new(1.8_f32, t::OK),
                             );
                         }
                         StepState::Active => {
@@ -1764,19 +1773,21 @@ impl Client {
         }
     }
     fn pair(&mut self, ui: &mut egui::Ui) {
-        let card_w = ui.available_width().min(600.0);
+        let card_w = ui.available_width().min(1000.0);
         let margin = ((ui.available_width() - card_w) * 0.5).max(0.0);
-        ui.horizontal(|ui| {
+        let reduced = self.settings.reduced_motion;
+        let mut cancel = false;
+        ui.horizontal_top(|ui| {
             ui.add_space(margin);
             ui.vertical(|ui| {
                 ui.set_width(card_w);
                 panel_card(ui, |ui| {
-                    ui.set_width(ui.available_width());
+                    ui.set_min_width(card_w - 42.0);
                     ui.label(t::mono("02 / DEMANDE D'ACCÈS", 11.5, t::ACCENT));
                     space(ui, 8.0);
                     title(ui, "Lier cet appareil");
                     ui.label(t::mono("PC du salon  ·  192.168.1.20", 12.5, t::SECONDARY));
-                    space(ui, 18.0);
+                    space(ui, 14.0);
                     let steps = [
                         StepItem {
                             title: "Connexion au PC",
@@ -1794,43 +1805,50 @@ impl Client {
                             state: StepState::Pending,
                         },
                     ];
-                    pairing_stepper(ui, &steps, self.settings.reduced_motion);
-                    space(ui, 18.0);
-                    egui::Frame::new()
-                        .fill(t::SURFACE)
-                        .stroke(Stroke::new(1.0_f32, t::BORDER))
-                        .corner_radius(egui::CornerRadius::same(12))
-                        .inner_margin(16)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.vertical_centered(|ui| {
-                                section(ui, "Code de liaison");
-                                space(ui, 10.0);
-                                dots(ui, &self.code, 6, self.error);
-                                space(ui, 8.0);
-                                text(
-                                    ui,
-                                    if self.error {
-                                        "Code incorrect. Vérifiez le PC."
-                                    } else {
-                                        "6 chiffres affichés sur le PC du salon"
-                                    },
-                                    13.0,
-                                    if self.error { t::ERR } else { t::SECONDARY },
-                                );
-                                space(ui, 12.0);
-                                self.pad(ui);
-                                space(ui, 6.0);
-                                ui.label(t::mono("Démo : 482731", 12.0, t::FAINT));
-                            });
-                        });
-                    space(ui, 18.0);
-                    if action(ui, "← Annuler (Échap)", false) {
-                        self.navigate(self.screen.previous());
-                    }
+                    ui.columns(2, |cols| {
+                        pairing_stepper(&mut cols[0], &steps, reduced);
+                        space(&mut cols[0], 12.0);
+                        if action(&mut cols[0], "← Annuler (Échap)", false) {
+                            cancel = true;
+                        }
+                        self.pair_code_card(&mut cols[1]);
+                    });
                 });
             });
         });
+        if cancel {
+            self.navigate(self.screen.previous());
+        }
+    }
+    fn pair_code_card(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new()
+            .fill(t::SURFACE)
+            .stroke(Stroke::new(1.0_f32, t::BORDER))
+            .corner_radius(egui::CornerRadius::same(12))
+            .inner_margin(16)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    section(ui, "Code de liaison");
+                    space(ui, 8.0);
+                    dots(ui, &self.code, 6, self.error);
+                    space(ui, 6.0);
+                    text(
+                        ui,
+                        if self.error {
+                            "Code incorrect. Vérifiez le PC."
+                        } else {
+                            "6 chiffres affichés sur le PC du salon"
+                        },
+                        13.0,
+                        if self.error { t::ERR } else { t::SECONDARY },
+                    );
+                    space(ui, 10.0);
+                    self.pad(ui);
+                    space(ui, 4.0);
+                    ui.label(t::mono("Démo : 482731", 12.0, t::FAINT));
+                });
+            });
     }
     fn members(&mut self, ui: &mut egui::Ui) {
         self.demo_profiles(ui, false);
@@ -1911,7 +1929,7 @@ impl Client {
             self.submit();
         } else if let Some(key) = key_pressed {
             match key {
-                "⌫" => {
+                "←" => {
                     self.code.pop();
                 }
                 "OK" => self.submit(),
@@ -1962,7 +1980,7 @@ impl Client {
                     if self.session == Session::Busy {
                         text(ui, "PC occupé · aucune place libre", 14.0, t::ERR);
                     } else {
-                        launch = wide_button(ui, &format!("▶ Lancer {name}"), true);
+                        launch = wide_button(ui, &format!("Lancer {name}"), true);
                     }
                     settings = wide_button(ui, "Régler qualité & audio", false);
                 });
@@ -2348,9 +2366,14 @@ impl Client {
             }
         }
         self.frames = self.frames.saturating_add(1);
+        // Laisse finir les animations d'entrée (≤ 220 ms) avant de capturer.
         if self.frames >= 3 && !self.requested {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
-            self.requested = true;
+            if ctx.input(|i| i.time) >= 1.0 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                self.requested = true;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
         }
     }
 }
