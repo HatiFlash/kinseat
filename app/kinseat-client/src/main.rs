@@ -958,9 +958,11 @@ pub(crate) fn pairing_stepper(ui: &mut egui::Ui, steps: &[StepItem<'_>; 3], redu
 fn picker(ui: &mut egui::Ui, caption: &str, value: &mut String, options: &[&str]) {
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
-            vec2(210.0, 27.0),
+            vec2(210.0, 35.0),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
+                ui.spacing_mut().interact_size.y = 35.0;
+                ui.set_min_size(vec2(210.0, 35.0));
                 ui.label(caption);
             },
         );
@@ -973,6 +975,33 @@ fn picker(ui: &mut egui::Ui, caption: &str, value: &mut String, options: &[&str]
                 }
             });
     });
+}
+fn settings_grid(id: &str) -> egui::Grid {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .min_col_width(180.0)
+        .min_row_height(28.0)
+        .spacing(vec2(16.0, 8.0))
+}
+fn picker_row(ui: &mut egui::Ui, caption: &str, value: &mut String, options: &[&str]) {
+    ui.allocate_ui_with_layout(
+        vec2(180.0, 35.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().interact_size.y = 35.0;
+            ui.set_min_size(vec2(180.0, 35.0));
+            ui.label(caption);
+        },
+    );
+    egui::ComboBox::from_id_salt(caption)
+        .selected_text(value.as_str())
+        .width(250.0)
+        .show_ui(ui, |ui| {
+            for option in options {
+                ui.selectable_value(value, (*option).to_owned(), *option);
+            }
+        });
+    ui.end_row();
 }
 fn toggle(ui: &mut egui::Ui, caption: &str, value: &mut bool) {
     ui.checkbox(value, caption);
@@ -2114,71 +2143,84 @@ impl Client {
                                     self.device.screen.width, self.device.screen.height
                                 );
                                 text(ui, native, 14.0, t::SECONDARY);
+                                space(ui, 6.0);
                                 let opts = same_ratio_options(self.device.screen);
                                 let mut choices =
                                     vec!["Automatique".to_owned(), "Personnalisée".to_owned()];
                                 choices.extend(opts.iter().map(|(w, h)| format!("{w} × {h}")));
-                                picker(
-                                    ui,
-                                    "Résolution",
-                                    &mut self.settings.resolution,
-                                    &choices.iter().map(String::as_str).collect::<Vec<_>>(),
-                                );
-                                if self.settings.resolution == "Personnalisée" {
-                                    ui.horizontal(|ui| {
-                                        ui.add(
-                                            egui::DragValue::new(&mut self.settings.custom_width)
-                                                .range(640..=7680),
-                                        );
-                                        ui.add(
-                                            egui::DragValue::new(&mut self.settings.custom_height)
-                                                .range(360..=4320),
-                                        );
-                                    });
-                                }
-                                picker(
-                                    ui,
-                                    "Images/s",
-                                    &mut self.settings.fps,
-                                    &[
-                                        "Automatique",
-                                        "30",
-                                        "60",
-                                        "90",
-                                        "120",
-                                        "144",
-                                        "Fréquence écran",
-                                    ],
-                                );
-                                toggle(
-                                    ui,
-                                    "Débit automatique",
-                                    &mut self.settings.automatic_bitrate,
-                                );
-                                if !self.settings.automatic_bitrate {
-                                    ui.add(
-                                        egui::Slider::new(&mut self.settings.bitrate, 1..=150)
-                                            .text("Débit Mb/s"),
+                                let choice_refs: Vec<&str> =
+                                    choices.iter().map(String::as_str).collect();
+                                settings_grid("settings-video-grid").show(ui, |ui| {
+                                    picker_row(
+                                        ui,
+                                        "Résolution",
+                                        &mut self.settings.resolution,
+                                        &choice_refs,
                                     );
-                                }
-                                picker(
-                                    ui,
-                                    "Codec",
-                                    &mut self.settings.codec,
-                                    &["Automatique", "H.264", "HEVC", "AV1"],
-                                );
-                                text(
-                                    ui,
-                                    recommended_quality(self.device.screen, &self.settings.codec),
-                                    12.0,
-                                    t::OK,
-                                );
-                                picker(
-                                    ui,
-                                    "Décodeur",
-                                    &mut self.settings.decoder,
-                                    &["Automatique", "Matériel", "Logiciel"],
-                                );
+                                    if self.settings.resolution == "Personnalisée" {
+                                        ui.label("");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(&mut self.settings.custom_width)
+                                                    .range(640..=7680),
+                                            );
+                                            ui.add(
+                                                egui::DragValue::new(&mut self.settings.custom_height)
+                                                    .range(360..=4320),
+                                            );
+                                        });
+                                        ui.end_row();
+                                    }
+                                    picker_row(
+                                        ui,
+                                        "Images/s",
+                                        &mut self.settings.fps,
+                                        &[
+                                            "Automatique",
+                                            "30",
+                                            "60",
+                                            "90",
+                                            "120",
+                                            "144",
+                                            "Fréquence écran",
+                                        ],
+                                    );
+                                    toggle(
+                                        ui,
+                                        "Débit automatique",
+                                        &mut self.settings.automatic_bitrate,
+                                    );
+                                    if !self.settings.automatic_bitrate {
+                                        ui.add(
+                                            egui::Slider::new(&mut self.settings.bitrate, 1..=150)
+                                                .text("Débit Mb/s"),
+                                        );
+                                    } else {
+                                        ui.label("");
+                                    }
+                                    ui.end_row();
+                                    picker_row(
+                                        ui,
+                                        "Codec",
+                                        &mut self.settings.codec,
+                                        &["Automatique", "H.264", "HEVC", "AV1"],
+                                    );
+                                    ui.label("");
+                                    text(
+                                        ui,
+                                        recommended_quality(self.device.screen, &self.settings.codec),
+                                        12.0,
+                                        t::OK,
+                                    );
+                                    ui.end_row();
+                                    picker_row(
+                                        ui,
+                                        "Décodeur",
+                                        &mut self.settings.decoder,
+                                        &["Automatique", "Matériel", "Logiciel"],
+                                    );
+                                });
+                                space(ui, 6.0);
                                 for (name, value) in [
                                     ("HDR", &mut self.settings.hdr),
                                     ("YUV 4:4:4", &mut self.settings.yuv444),
@@ -2189,12 +2231,15 @@ impl Client {
                                 }
                             }
                             1 => {
-                                picker(
-                                    ui,
-                                    "Mode",
-                                    &mut self.settings.display_mode,
-                                    &["Plein écran", "Fenêtré sans bordure", "Fenêtré"],
-                                );
+                                settings_grid("settings-display-grid").show(ui, |ui| {
+                                    picker_row(
+                                        ui,
+                                        "Mode",
+                                        &mut self.settings.display_mode,
+                                        &["Plein écran", "Fenêtré sans bordure", "Fenêtré"],
+                                    );
+                                });
+                                space(ui, 6.0);
                                 toggle(
                                     ui,
                                     "Garder l’écran allumé pendant le jeu",
@@ -2207,12 +2252,15 @@ impl Client {
                                 );
                             }
                             2 => {
-                                picker(
-                                    ui,
-                                    "Canaux",
-                                    &mut self.settings.audio,
-                                    &["Stéréo", "5.1", "7.1"],
-                                );
+                                settings_grid("settings-audio-grid").show(ui, |ui| {
+                                    picker_row(
+                                        ui,
+                                        "Canaux",
+                                        &mut self.settings.audio,
+                                        &["Stéréo", "5.1", "7.1"],
+                                    );
+                                });
+                                space(ui, 6.0);
                                 toggle(
                                     ui,
                                     "Lire aussi le son sur le PC hôte",
@@ -2226,12 +2274,15 @@ impl Client {
                                 );
                             }
                             3 => {
-                                picker(
-                                    ui,
-                                    "Immersion clavier",
-                                    &mut self.settings.keyboard_capture,
-                                    &["Toujours", "En plein écran seulement", "Jamais"],
-                                );
+                                settings_grid("settings-input-grid").show(ui, |ui| {
+                                    picker_row(
+                                        ui,
+                                        "Immersion clavier",
+                                        &mut self.settings.keyboard_capture,
+                                        &["Toujours", "En plein écran seulement", "Jamais"],
+                                    );
+                                });
+                                space(ui, 6.0);
                                 for (name, value) in [
                                     (
                                         "Optimiser la souris pour le bureau à distance",
@@ -2263,22 +2314,26 @@ impl Client {
                                     t::SECONDARY,
                                 );
                                 space(ui, 6.0);
-                                for (keys, name) in STREAM_SHORTCUTS {
-                                    ui.horizontal(|ui| {
-                                        ui.allocate_ui_with_layout(
-                                            vec2(230.0, 28.0),
-                                            egui::Layout::left_to_right(egui::Align::Center),
-                                            |ui| {
-                                                ui.label(
-                                                    egui::RichText::new(keys)
-                                                        .size(14.0)
-                                                        .color(t::PRIMARY),
-                                                );
-                                            },
-                                        );
-                                        ui.label(egui::RichText::new(name).size(14.0).color(t::SECONDARY));
+                                egui::Grid::new("settings-shortcuts-grid")
+                                    .num_columns(2)
+                                    .min_col_width(210.0)
+                                    .min_row_height(28.0)
+                                    .spacing(vec2(16.0, 6.0))
+                                    .show(ui, |ui| {
+                                        for (keys, name) in STREAM_SHORTCUTS {
+                                            ui.label(
+                                                egui::RichText::new(keys)
+                                                    .size(14.0)
+                                                    .color(t::PRIMARY),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(name)
+                                                    .size(14.0)
+                                                    .color(t::SECONDARY),
+                                            );
+                                            ui.end_row();
+                                        }
                                     });
-                                }
                                 space(ui, 6.0);
                                 text(
                                     ui,
@@ -2313,24 +2368,19 @@ impl Client {
                             6 => {
                                 text(ui, self.device.screen_label(), 15.0, t::PRIMARY);
                                 space(ui, 10.0);
-                                for (k, v) in [
-                                    ("Processeur", self.device.cpu.as_str()),
-                                    ("Mémoire", self.device.ram.as_str()),
-                                    ("Carte graphique", self.device.gpu.as_str()),
-                                    ("Décodeurs matériels", "Bientôt détecté"),
-                                    ("Réseau", self.device.network.as_str()),
-                                ] {
-                                    ui.horizontal(|ui| {
-                                        ui.allocate_ui_with_layout(
-                                            vec2(180.0, 27.0),
-                                            egui::Layout::left_to_right(egui::Align::Center),
-                                            |ui| {
-                                                ui.label(k);
-                                            },
-                                        );
+                                settings_grid("settings-device-grid").show(ui, |ui| {
+                                    for (k, v) in [
+                                        ("Processeur", self.device.cpu.as_str()),
+                                        ("Mémoire", self.device.ram.as_str()),
+                                        ("Carte graphique", self.device.gpu.as_str()),
+                                        ("Décodeurs matériels", "Bientôt détecté"),
+                                        ("Réseau", self.device.network.as_str()),
+                                    ] {
+                                        ui.label(k);
                                         text(ui, v, 14.0, t::SECONDARY);
-                                    });
-                                }
+                                        ui.end_row();
+                                    }
+                                });
                                 space(ui, 16.0);
                                 ui.horizontal(|ui| {
                                     if action(ui, "Re-détecter", false) {
