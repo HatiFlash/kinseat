@@ -45,17 +45,15 @@ PC hôte (Kinseat Hôte — Windows x64)
 ![Client : découverte des PC du réseau local](docs/images/0.3.23/client-screen1-1280x800.png)
 *Le radar de découverte du Client repère les PC Kinseat du réseau local ; le joueur demande l'accès.*
 
-### 2. L'hôte reçoit la demande
-
 ![Client : demande d'accès en attente de validation sur le PC hôte](docs/images/0.3.23/client-screen5-1280x800.png)
-*Côté Client, la demande reste en attente ; sur le PC hôte, l'accès n'est accordé que par un clic explicite (la touche Entrée ne suffit plus).*
+*La demande reste en attente tant que l'hôte ne l'a pas validée.*
 
-### 3. L'hôte crée la place du joueur
+### 2. L'hôte reçoit la demande et attribue une place
 
 ![Demande d'accès d'un appareil : choix de la place et du profil graphique](docs/images/0.3.23/host-join-1280x800.png)
-*Membre existant ou nouveau membre, code à 4 chiffres ou session sans mot de passe, profil graphique (Éco / Équilibré / Qualité / Personnalisé) et budget VRAM.*
+*Membre existant ou nouveau membre, profil graphique (Éco / Équilibré / Qualité / Personnalisé) et budget VRAM projeté. L'accès n'est accordé que par un clic explicite sur « Accepter » : la touche Entrée ne suffit pas.*
 
-### 4. L'hôte choisit les jeux autorisés
+### 3. L'hôte choisit les jeux autorisés
 
 ![Bibliothèque : jeux partagés et joueurs autorisés](docs/images/0.3.23/host-library-1280x800.png)
 *La bibliothèque : un interrupteur par jeu et des pastilles pour les joueurs autorisés.*
@@ -87,7 +85,7 @@ Le joueur est ensuite appairé et lance sa session depuis le Client. Pendant le 
 ![Paramètres](docs/images/0.3.23/host-settings-1280x800.png)
 *Fréquence d'image commune, réserve de mémoire vidéo du poste principal sur une ligne (« Appliquer » ne s'active que si la valeur change), profil graphique par défaut et confort. Une ombre en haut ou en bas signale le contenu à faire défiler sur les petits écrans.*
 
-Dans toutes les fenêtres de dialogue, **Échap** annule et **Entrée** valide l'action principale (jamais une action destructrice comme Supprimer ou Retirer).
+Dans toutes les fenêtres de dialogue, **Échap** annule et **Entrée** valide l'action principale (jamais une action destructrice comme Supprimer ou Retirer, ni l'acceptation d'une demande d'accès).
 
 
 ## Installation
