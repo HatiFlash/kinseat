@@ -4,10 +4,10 @@
 
 Kinseat transforme un PC Windows puissant en console partagée pour la famille ou la maison : chaque joueur reçoit sa propre **place**, c'est-à-dire une session Windows à lui, avec son écran virtuel, son son, sa manette et ses jeux. Il y joue depuis un autre appareil (PC portable, mini-PC Windows x64/ARM64, Linux ou Mac) grâce au streaming, pendant que la personne assise devant le PC continue de l'utiliser normalement.
 
-> Version en préparation : **0.3.22** (préversion — qualification finale en attente avant publication ; les versions publiées précédentes restent consultables sur la page des [versions (Releases)](https://github.com/HatiFlash/kinseat/releases)). Kinseat est testé sur un laboratoire de machines virtuelles et sur un vrai PC familial ; les limites connues sont listées dans chaque note de version (voir [docs/release-notes/0.3.22.md](docs/release-notes/0.3.22.md)).
+> Version en préparation : **0.3.23** (préversion — nouvelle interface « Dock & Split-Stage », pas encore publiée ; les versions publiées précédentes restent consultables sur la page des [versions (Releases)](https://github.com/HatiFlash/kinseat/releases)). Kinseat est testé sur un laboratoire de machines virtuelles et sur un vrai PC familial ; les limites connues sont listées dans chaque note de version (voir [docs/release-notes/0.3.23.md](docs/release-notes/0.3.23.md)).
 
-![Vue d'ensemble de Kinseat Hôte](docs/images/hote-vue-ensemble-0.3.20.png)
-*Kinseat Hôte : cartes de places avec état et télémétrie, préavis de fin annulable directement dans la carte, ressources du PC unifiées et alertes en direct. (Capture avec données de démonstration.)*
+![Vue d'ensemble de Kinseat Hôte](docs/images/0.3.23/host-overview-1280x800.png)
+*Kinseat Hôte : mini-dock d'icônes, vue d'ensemble avec inspecteur en direct et courbes CPU, GPU et encodeur. (Captures prises en mode démonstration, données fictives.)*
 
 ---
 
@@ -42,13 +42,13 @@ PC hôte (Kinseat Hôte — Windows x64)
 
 ### 1. Le joueur trouve le PC et demande l'accès
 
-![Kinseat Client : trouver le PC](docs/images/client-trouver-pc-0.3.18.png)
-*Kinseat Client détecte automatiquement les PC Kinseat du réseau local. Le joueur clique sur « Demander l'accès ».*
+![Kinseat Client : trouver le PC](docs/images/0.3.23/client-screen1-1280x800.png)
+*Le radar de découverte du Client repère les PC Kinseat du réseau local ; le joueur demande l'accès.*
 
 ### 2. L'hôte reçoit la demande
 
-![Demande d'accès côté hôte](docs/images/hote-demande-acces-0.3.20.png)
-*La demande apparaît sur le PC hôte avec choix immédiat de la place, du profil graphique et vérification du budget VRAM.*
+![Demande d'accès côté hôte](docs/images/0.3.23/host-notice-1280x800.png)
+*La demande apparaît sur le PC hôte dans une notification ; l'accès n'est accordé que par un clic explicite (la touche Entrée ne suffit plus).*
 
 ### 3. L'hôte crée la place du joueur
 
@@ -57,10 +57,18 @@ PC hôte (Kinseat Hôte — Windows x64)
 
 ### 4. L'hôte choisit les jeux autorisés
 
-![Bibliothèque](docs/images/hote-bibliotheque-0.3.20.png)
-*La bibliothèque regroupe les jeux détectés ou ajoutés manuellement (panneau repliable `+ Ajouter un jeu`). Pour chaque jeu : joueurs autorisés et option « Partir de la sauvegarde de l'hôte ». (Capture avec jeux fictifs.)*
+![Bibliothèque](docs/images/0.3.23/host-library-1280x800.png)
+*La bibliothèque : un interrupteur par jeu et des pastilles pour les joueurs autorisés.*
+
+Le joueur choisit ensuite son profil avec un pavé PIN :
+
+![Kinseat Client : choix du profil](docs/images/0.3.23/client-screen4-1280x800.png)
+*Choix du profil et saisie du code PIN.*
 
 Le joueur est ensuite appairé et lance sa session depuis le Client. Pendant le jeu, **Alt+K** ouvre un menu latéral harmonisé par-dessus le flux : statistiques en grille compacte, libérer la souris, plein écran ou fenêtré, coller le presse-papiers, réduire, quitter le flux.
+
+![Tiroir Alt+K du Client](docs/images/0.3.23/client-stream-menu-1280x800.png)
+*Le tiroir Alt+K redessiné, affiché par-dessus le flux.*
 
 ## Les autres pages de Kinseat Hôte
 
@@ -114,6 +122,7 @@ En cas de problème, les journaux à joindre sont décrits dans [docs/kinseat/jo
 
 ## Limites connues
 
+- Version 0.3.23 : captures de ce README prises en mode démonstration (données fictives).
 - Version 0.3.22 (en préparation, test final sur l'Hôte Windows en attente) : un compte ajouté comme place sans avoir été créé par Kinseat n'est pas protégé ; une place disposant d'attributions LSA directes ou membre de groupes privilégiés (`Administrators`, `Backup Operators`) reste non protégée (signalée en avertissement) ; un compte Microsoft, Entra ID ou domaine non encore connu sur la machine n'obtient le droit d'arrêt qu'après sa première connexion (≤ 60 s) ; la conservation du droit d'arrêt pour les comptes normaux a été observée en préversion mais attend sa qualification finale.
 - Le partage de la carte graphique ne garantit pas une réservation stricte de mémoire vidéo par joueur : Kinseat surveille et prévient, il ne promet pas que tous les jeux lourds tourneront en même temps.
 - Les jeux à anti-triche noyau ou à DRM strict peuvent refuser de tourner dans une session secondaire.
