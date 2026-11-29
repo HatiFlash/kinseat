@@ -88,9 +88,9 @@ pub fn selector(ui: &mut egui::Ui, id: impl std::hash::Hash, choice: &mut Graphi
         choice.fps = Some(fps);
         choice.nvenc_preset = Some(preset);
     }
-    ui.label(theme::text(
+    ui.label(theme::mono(
         format!("Budget indicatif : {} Mo", choice.budget_mb()),
-        13.0,
+        12.5,
         theme::SECONDARY,
     ));
 }
@@ -102,29 +102,70 @@ pub fn gauge(
     reduced: bool,
 ) {
     if let Some(budget) = budget {
-        ui.label(theme::text(format!("{} : {} Mo libres sur {} Mo attribuables aux places ({} Mo gardés pour le poste principal)", budget.gpu_name, budget.free_mb, budget.usable_mb, budget.host_reserve_mb), 13.0, theme::PRIMARY));
+        let used_mb = budget.usable_mb.saturating_sub(budget.free_mb);
+        let projected_mb = used_mb.saturating_add(choice.budget_mb());
         let over = choice.budget_mb() > budget.free_mb;
-        let ratio = if over {
-            1.0
-        } else if budget.free_mb == 0 {
+        ui.label(theme::text(
+            format!(
+                "{} · {} Mo libres sur {} Mo attribuables ({} Mo réservés hôte)",
+                budget.gpu_name, budget.free_mb, budget.usable_mb, budget.host_reserve_mb
+            ),
+            12.5,
+            theme::SECONDARY,
+        ));
+        ui.add_space(4.0);
+        let bar_w = ui.available_width().clamp(120.0, 380.0);
+        let proj_go = format!("{:.1}", projected_mb as f64 / 1024.0).replace('.', ",");
+        let total_go = format!("{:.1}", budget.usable_mb as f64 / 1024.0).replace('.', ",");
+        ui.horizontal(|ui| {
+            ui.set_width(bar_w);
+            ui.label(theme::text("Budget VRAM projeté", 12.5, theme::PRIMARY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(theme::mono(
+                    format!("{proj_go} / {total_go} Go"),
+                    12.5,
+                    if over { theme::WARN } else { theme::ACCENT },
+                ));
+            });
+        });
+        let ratio = if budget.usable_mb == 0 {
             0.0
         } else {
-            choice.budget_mb() as f32 / budget.free_mb as f32
+            projected_mb as f32 / budget.usable_mb as f32
         };
         let target = ratio.clamp(0.0, 1.0);
         let value = if reduced {
             target
         } else {
-            ui.ctx()
-                .animate_value_with_time(ui.id().with("vram-gauge"), target, 0.24)
+            let v = ui
+                .ctx()
+                .animate_value_with_time(ui.id().with("vram-projected"), target, 0.24);
+            if (v - target).abs() > 0.001 {
+                ui.ctx().request_repaint();
+            }
+            v
         };
-        ui.add(
-            egui::ProgressBar::new(value)
-                .fill(if over { theme::ERR } else { theme::ACCENT })
-                .desired_width(340.0),
-        )
-        .on_hover_text("Budget demandé par rapport à la VRAM libre");
-        if choice.budget_mb() > budget.free_mb {
+        let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 10.0), egui::Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(bar_rect, egui::CornerRadius::same(99), theme::SURFACE);
+        p.rect_stroke(
+            bar_rect,
+            egui::CornerRadius::same(99),
+            egui::Stroke::new(1.0_f32, theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        let fill_w = (bar_rect.width() * value).max(0.0);
+        if fill_w > 1.0 {
+            let fill_rect =
+                egui::Rect::from_min_size(bar_rect.min, egui::vec2(fill_w, bar_rect.height()));
+            p.rect_filled(
+                fill_rect,
+                egui::CornerRadius::same(99),
+                if over { theme::WARN } else { theme::ACCENT },
+            );
+        }
+        if over {
+            ui.add_space(4.0);
             ui.label(theme::text("Le budget choisi dépasse la VRAM disponible. Réduisez le profil, libérez une place ou diminuez la réserve du poste principal.", 13.0, theme::WARN));
         }
     } else {

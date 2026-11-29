@@ -25,19 +25,16 @@ pub fn devices(
             15.0,
             t::SECONDARY,
         ));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add(
-                    egui::Button::new(t::text("+ Associer un appareil", 14.0, t::ON_ACCENT))
-                        .fill(t::ACCENT)
-                        .corner_radius(6)
-                        .min_size(vec2(170.0, 30.0)),
-                )
-                .clicked()
-            {
-                intent = Some(DeviceIntent::Associate);
-            }
-        });
+        if ui
+            .add(
+                egui::Button::new(t::text("+ Associer un appareil", 14.0, t::ON_ACCENT))
+                    .fill(t::ACCENT)
+                    .corner_radius(CornerRadius::same(8)),
+            )
+            .clicked()
+        {
+            intent = Some(DeviceIntent::Associate);
+        }
     });
     if demo {
         ui.label(t::text(
@@ -57,6 +54,19 @@ pub fn devices(
         t::frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
+                let (av_rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+                let av_state = if seat.status == "Streaming" {
+                    t::AvatarState::Playing
+                } else {
+                    t::AvatarState::Idle
+                };
+                t::avatar(
+                    ui.painter(),
+                    av_rect.center(),
+                    15.0,
+                    &seat.account_name,
+                    av_state,
+                );
                 ui.label(t::title(&seat.account_name, 17.0));
                 let (label, color) = status(&seat.status);
                 badge(ui, label, color);
@@ -69,14 +79,17 @@ pub fn devices(
                     ui.horizontal(|ui| {
                         ui.set_min_height(30.0);
                         ui.label(t::text(name, 14.0, t::PRIMARY));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(egui::Button::new("Retirer").min_size(vec2(76.0, 26.0)))
-                                .clicked()
-                            {
-                                intent = Some(DeviceIntent::Remove(seat.id.clone(), name.clone()));
-                            }
-                        });
+                        if ui
+                            .add(
+                                egui::Button::new(t::text("Retirer", 12.5, t::SECONDARY))
+                                    .fill(t::SURFACE)
+                                    .stroke(Stroke::new(1.0_f32, t::BORDER))
+                                    .corner_radius(CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
+                            intent = Some(DeviceIntent::Remove(seat.id.clone(), name.clone()));
+                        }
                     });
                 }
             } else {
@@ -199,42 +212,35 @@ fn dot_label(p: &egui::Painter, at: egui::Pos2, label: &str, color: Color32) -> 
 }
 
 pub fn badge(ui: &mut egui::Ui, label: &str, color: Color32) {
+    let (bg, fg) = if color == t::OK {
+        (t::OK_SOFT, t::OK)
+    } else if color == t::WARN {
+        (t::WARN_SOFT, t::WARN)
+    } else if color == t::ERR {
+        (t::ERR_SOFT, t::ERR)
+    } else if color == t::ACCENT {
+        (t::ACCENT_SOFT, t::ACCENT)
+    } else {
+        (t::CANVAS, t::SECONDARY)
+    };
     let g = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), t::PRIMARY);
-    let (rect, _) = ui.allocate_exact_size(vec2(14.0 + g.size().x, 16.0), Sense::hover());
-    dot_label(ui.painter(), rect.min, label, color);
+        .layout_no_wrap(label.to_owned(), FontId::proportional(11.5), fg);
+    let size = vec2(g.size().x + 24.0, 22.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(99), bg);
+    p.circle_filled(pos2(rect.left() + 9.0, rect.center().y), 3.2, color);
+    p.galley(
+        pos2(rect.left() + 17.0, rect.center().y - g.size().y * 0.5),
+        g,
+        fg,
+    );
 }
 
-/// Avatar dessiné pour Kinseat : silhouette stable par membre, sans prétendre
-/// représenter le visage réel de la personne.
+/// Avatar monogramme circulaire avec anneau d'état (remplace l'ancienne silhouette).
 pub fn avatar(p: &egui::Painter, center: egui::Pos2, radius: f32, name: &str) {
-    let k = radius / 21.0;
-    let light = t::PRIMARY;
-    p.circle_filled(center, radius, t::member_color(name));
-    let shoulders: Vec<egui::Pos2> = (0..=16)
-        .map(|i| {
-            let a = std::f32::consts::PI * (1.0 + i as f32 / 16.0);
-            center + vec2(12.0 * k * a.cos(), (15.0 + 9.0 * a.sin()) * k)
-        })
-        .collect();
-    p.add(egui::Shape::convex_polygon(
-        shoulders,
-        light.gamma_multiply(0.85),
-        Stroke::NONE,
-    ));
-    p.circle_filled(center + vec2(0.0, -4.0 * k), 7.5 * k, light);
-    if radius >= 16.0 {
-        p.circle_filled(center + vec2(-2.6 * k, -4.5 * k), 1.1 * k, t::ON_ACCENT);
-        p.circle_filled(center + vec2(2.6 * k, -4.5 * k), 1.1 * k, t::ON_ACCENT);
-        p.line_segment(
-            [
-                center + vec2(-1.8 * k, -1.2 * k),
-                center + vec2(1.8 * k, -1.2 * k),
-            ],
-            Stroke::new(1.0_f32, t::ON_ACCENT),
-        );
-    }
+    t::avatar(p, center, radius, name, t::AvatarState::Idle);
 }
 
 fn dashed_rect(p: &egui::Painter, r: Rect, color: Color32) {
@@ -748,7 +754,7 @@ pub fn seats(
         ui.add(
             egui::Button::new(t::title("Ajouter une place", 14.0).color(t::ON_ACCENT))
                 .fill(t::ACCENT)
-                .corner_radius(6)
+                .corner_radius(CornerRadius::same(8))
                 .min_size(vec2(170.0, 34.0)),
         )
         .clicked()
@@ -829,8 +835,12 @@ pub fn seats(
             r,
         );
         if focused {
-            ui.painter()
-                .rect_stroke(r, 6.0, Stroke::new(2.0_f32, t::ACCENT), StrokeKind::Inside);
+            ui.painter().rect_stroke(
+                r,
+                CornerRadius::same(14),
+                Stroke::new(2.0_f32, t::ACCENT),
+                StrokeKind::Inside,
+            );
         }
         let cy = if notice.is_some() {
             r.top() + 28.0
@@ -843,7 +853,20 @@ pub fn seats(
             let next = if i + 1 < cols.len() { cols[i + 1] } else { 1.0 };
             (next - cols[i]) * (width - 32.0) - 12.0
         };
-        avatar(p, pos2(col(0) + 14.0, cy), 14.0, &seat.account_name);
+        let av_state = if notice.is_some() {
+            t::AvatarState::Notice
+        } else if seat.status == "Streaming" {
+            t::AvatarState::Playing
+        } else {
+            t::AvatarState::Idle
+        };
+        t::avatar(
+            p,
+            pos2(col(0) + 14.0, r.center().y),
+            14.0,
+            &seat.account_name,
+            av_state,
+        );
         line(
             p,
             pos2(col(0) + 38.0, cy - 10.0),
@@ -876,7 +899,7 @@ pub fn seats(
             p,
             pos2(col(3), cy - 9.0),
             &format!("{}×{} · {} i/s", seat.width, seat.height, seat.fps),
-            FontId::proportional(12.0),
+            FontId::monospace(12.0),
             t::SECONDARY,
             cw(3),
         );
@@ -885,16 +908,14 @@ pub fn seats(
         } else {
             "—".into()
         };
-        if show_session {
-            line(
-                p,
-                pos2(col(4), cy - 9.0),
-                &session,
-                FontId::proportional(12.0),
-                t::SECONDARY,
-                cw(4) - 16.0,
-            );
-        }
+        line(
+            p,
+            pos2(col(4), r.center().y - 9.0),
+            &session,
+            FontId::monospace(12.0),
+            t::SECONDARY,
+            cw(4) - 16.0,
+        );
         // Chevron dessiné (la police n'a pas toujours les flèches).
         let c = pos2(r.right() - 24.0, cy);
         let (a, b) = if open { (-3.0, 3.0) } else { (3.0, -3.0) };
@@ -909,32 +930,27 @@ pub fn seats(
                 n.color(),
             );
             if n.notice.phase != NoticePhase::Closing {
-                let cancel =
-                    Rect::from_min_size(pos2(r.right() - 92.0, r.top() + 62.0), vec2(76.0, 24.0));
-                let button = egui::Button::new(t::text("Annuler", 12.0, t::PRIMARY))
-                    .fill(t::BORDER)
-                    .corner_radius(6)
-                    .small()
-                    .min_size(vec2(76.0, 24.0));
-                let clicked = ui
-                    .scope(|ui| {
-                        ui.spacing_mut().interact_size.y = 24.0;
-                        ui.put(cancel, button).clicked()
-                    })
-                    .inner;
-                if clicked {
+                let cancel = Rect::from_min_size(
+                    pos2(r.right() - 120.0, r.bottom() - 32.0),
+                    vec2(76.0, 26.0),
+                );
+                let button = egui::Button::new(t::text("Annuler", 12.0, t::SECONDARY))
+                    .fill(t::SURFACE)
+                    .stroke(Stroke::new(1.0_f32, t::BORDER))
+                    .corner_radius(CornerRadius::same(8));
+                if ui.put(cancel, button).clicked() {
                     intent = Some(SeatIntent::Command(Command::Cancel(seat.id.clone())));
                 }
             }
         }
         if open {
             t::frame()
-                .fill(t::HOVER)
+                .fill(t::PANEL)
                 .corner_radius(CornerRadius {
                     nw: 0,
                     ne: 0,
-                    sw: 10,
-                    se: 10,
+                    sw: 14,
+                    se: 14,
                 })
                 .show(ui, |ui| {
                     ui.set_width(width - 32.0);
@@ -942,22 +958,29 @@ pub fn seats(
                         .num_columns(2)
                         .spacing(vec2(32.0, 8.0))
                         .show(ui, |ui| {
-                            let mut row = |k: &str, v: String| {
+                            let mut row = |k: &str, v: String, mono: bool| {
                                 ui.label(t::text(k, 12.0, t::SECONDARY));
-                                ui.label(t::text(v, 14.0, t::PRIMARY));
+                                let text = if mono {
+                                    t::mono(v, 13.0, t::PRIMARY)
+                                } else {
+                                    t::text(v, 14.0, t::PRIMARY)
+                                };
+                                ui.label(text);
                                 ui.end_row();
                             };
-                            row("Manette", controller(seat).into());
+                            row("Manette", controller(seat).into(), false);
                             row(
                                 "Ports de streaming",
                                 format!("à partir de {}", seat.port_base),
+                                true,
                             );
                             row(
                                 "Démarrage automatique",
                                 if seat.auto_start { "Oui" } else { "Non" }.into(),
+                                false,
                             );
                             if let Some(scale) = seat.scale_factor {
-                                row("Mise à l’échelle", format!("{scale} %"));
+                                row("Mise à l’échelle", format!("{scale} %"), true);
                             }
                             row(
                                 "Active depuis",
@@ -966,9 +989,10 @@ pub fn seats(
                                     .or(seat.created_at.as_deref())
                                     .map(short_time)
                                     .unwrap_or_else(|| "date non disponible".into()),
+                                true,
                             );
                             if let Some(w) = &seat.effective_refresh_rate_warning {
-                                row("Fréquence", w.clone());
+                                row("Fréquence", w.clone(), false);
                             }
                         });
                     if let Some(message) = &seat.error_message {
@@ -986,11 +1010,39 @@ pub fn seats(
                             ui.label("En cours…");
                         }
                         let busy = actions_pending.contains_key(&seat.id);
-                        if ui.button("Aperçu").clicked() { intent = Some(SeatIntent::Preview(seat.id.clone())); }
-                        if ui.add(egui::Button::new(t::title("Programmer la fin…", 14.0).color(t::ON_ACCENT)).fill(t::ACCENT)).clicked() {
+                        if ui
+                            .add(
+                                egui::Button::new(t::text("Aperçu", 13.0, t::PRIMARY))
+                                    .fill(t::SURFACE)
+                                    .stroke(Stroke::new(1.0_f32, t::BORDER))
+                                    .corner_radius(CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
+                            intent = Some(SeatIntent::Preview(seat.id.clone()));
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    t::title("Programmer la fin…", 14.0).color(t::ON_ACCENT),
+                                )
+                                .fill(t::ACCENT)
+                                .corner_radius(CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
                             intent = Some(SeatIntent::Schedule(seat.id.clone()));
                         }
-                        if ui.add_enabled(!busy, egui::Button::new("Fermer la session")).clicked() {
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                egui::Button::new(t::text("Fermer la session", 13.0, t::SECONDARY))
+                                    .fill(t::SURFACE)
+                                    .stroke(Stroke::new(1.0_f32, t::BORDER))
+                                    .corner_radius(CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
                             intent = Some(SeatIntent::ConfirmClose(seat.id.clone()));
                         }
                         ui.menu_button("Plus", |ui| {
@@ -1147,7 +1199,7 @@ pub fn members(
             .add(
                 egui::Button::new(t::title("Ajouter un membre", 14.0).color(t::ON_ACCENT))
                     .fill(t::ACCENT)
-                    .corner_radius(6)
+                    .corner_radius(CornerRadius::same(8))
                     .min_size(vec2(170.0, 34.0)),
             )
             .clicked()
@@ -1181,12 +1233,19 @@ pub fn members(
     for account in accounts {
         let (r, _) = ui.allocate_exact_size(vec2(width, 56.0), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(r, CornerRadius::same(10), t::SURFACE);
-        avatar(
+        p.rect_filled(r, CornerRadius::same(14), t::PANEL);
+        p.rect_stroke(
+            r,
+            CornerRadius::same(14),
+            Stroke::new(1.0_f32, t::BORDER),
+            StrokeKind::Inside,
+        );
+        t::avatar(
             p,
             pos2(r.left() + 30.0, r.center().y),
             14.0,
             &account.username,
+            t::AvatarState::Idle,
         );
         line(
             p,
@@ -1273,8 +1332,9 @@ pub fn members(
                 .put(
                     b,
                     egui::Button::new(t::text("Créer sa place", 13.0, t::PRIMARY))
-                        .fill(t::BORDER)
-                        .corner_radius(6),
+                        .fill(t::SURFACE)
+                        .stroke(Stroke::new(1.0_f32, t::BORDER))
+                        .corner_radius(CornerRadius::same(8)),
                 )
                 .clicked()
             {

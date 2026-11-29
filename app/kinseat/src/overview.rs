@@ -1,421 +1,623 @@
-//! Vue d'ensemble « Le salon » : cartes de places épurées, télémétrie lisible, ressources unifiées.
-use crate::{notice::TimedNotice, theme as t, views};
-use egui::{pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind};
+//! Vue d'ensemble Split-Stage : liste des places et charge hôte à gauche, inspecteur live à droite.
+use std::collections::HashMap;
+
+use crate::{notice, notice::TimedNotice, theme as t, views, LoadHistory};
+use egui::{
+    pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Layout,
+    Margin, Rect, Sense, Stroke, StrokeKind,
+};
 use kinseat_ipc::{Health, NoticePhase, Seat};
 
 pub enum Intent {
+    SelectSeat(String),
     Preview(String),
+    Message(String),
+    Notice5Min(String),
+    CancelNotice(String),
     ConfirmClose(String),
-    Seats,
     AddSeat,
-    Cancel(String),
 }
 
-fn label(p: &egui::Painter, x: f32, y: f32, value: &str, size: f32, color: Color32, width: f32) {
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        value.to_owned(),
-        FontId::proportional(size),
-        color,
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(12.0));
-    p.galley(pos2(x, y), p.layout_job(job), color);
+pub struct Props<'a> {
+    pub health: &'a Health,
+    pub seats: &'a [Seat],
+    pub notices: &'a [TimedNotice],
+    pub clients: &'a HashMap<String, Vec<String>>,
+    pub selected_seat: Option<&'a str>,
+    pub load_history: &'a LoadHistory,
+    pub reduced: bool,
 }
 
-fn title_label(
+fn paint_truncated(
     p: &egui::Painter,
-    x: f32,
-    y: f32,
+    pos: egui::Pos2,
     value: &str,
-    size: f32,
+    font: FontId,
     color: Color32,
     width: f32,
 ) {
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(value.to_owned(), t::title_font(size), color);
+    let mut job = egui::text::LayoutJob::simple_singleline(value.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(12.0));
-    p.galley(pos2(x, y), p.layout_job(job), color);
+    p.galley(pos, p.layout_job(job), color);
 }
 
-fn dashed(p: &egui::Painter, r: Rect, color: Color32) {
+fn avatar_state_for(seat: &Seat, active_notice: Option<&TimedNotice>) -> t::AvatarState {
+    if active_notice.is_some() {
+        t::AvatarState::Notice
+    } else if seat.status == "Streaming" {
+        t::AvatarState::Playing
+    } else {
+        t::AvatarState::Idle
+    }
+}
+
+fn active_notice_for<'a>(notices: &'a [TimedNotice], seat_id: &str) -> Option<&'a TimedNotice> {
+    notices
+        .iter()
+        .find(|n| n.active() && n.notice.seat_id == seat_id)
+}
+
+fn seat_activity(seat: &Seat) -> String {
+    if seat.status == "Streaming" {
+        seat.launch_app
+            .clone()
+            .filter(|a| !a.trim().is_empty())
+            .unwrap_or_else(|| "Sur le bureau".into())
+    } else if seat.status == "Ready" {
+        "En attente de connexion".into()
+    } else {
+        views::status(&seat.status).0.into()
+    }
+}
+
+fn inspector_activity(seat: &Seat) -> String {
+    if seat.status == "Streaming" {
+        seat.launch_app
+            .clone()
+            .filter(|a| !a.trim().is_empty())
+            .unwrap_or_else(|| "Sur le bureau".into())
+    } else {
+        "Session en veille".into()
+    }
+}
+
+fn seat_device_label(clients: &HashMap<String, Vec<String>>, seat_id: &str) -> String {
+    match clients.get(seat_id) {
+        Some(list) if !list.is_empty() => list.join(", "),
+        _ => "Aucun appareil".into(),
+    }
+}
+
+fn host_load_summary(health: &Health) -> String {
+    let mut parts = Vec::new();
+    if let Some(cpu) = &health.cpu {
+        parts.push(format!("CPU {}%", cpu.utilization_percent));
+    }
+    if let Some(gpu) = &health.gpu {
+        parts.push(format!("GPU {}%", gpu.utilization_percent));
+        if gpu.vram_total_mb > 0 {
+            let used = gpu.vram_used_mb as f64 / 1024.0;
+            let total = gpu.vram_total_mb as f64 / 1024.0;
+            let vram = format!("VRAM {used:.1}/{total:.0} Go").replace('.', ",");
+            parts.push(vram);
+        }
+    }
+    if parts.is_empty() {
+        "Indisponible".into()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+fn vram_tile_text(seat: &Seat) -> (String, Color32) {
+    match (seat.vram_used_mb, seat.vram_budget_mb) {
+        (Some(used), budget) if budget > 0 => {
+            let u = used as f64 / 1024.0;
+            let b = budget as f64 / 1024.0;
+            let text = format!("{u:.1} / {b:.1} Go").replace('.', ",");
+            let color = if seat.vram_over_budget {
+                t::WARN
+            } else {
+                t::PRIMARY
+            };
+            (text, color)
+        }
+        (None, budget) if budget > 0 => {
+            let b = budget as f64 / 1024.0;
+            (format!("Budget {b:.1} Go").replace('.', ","), t::PRIMARY)
+        }
+        (Some(used), _) => {
+            let u = used as f64 / 1024.0;
+            (format!("{u:.1} Go").replace('.', ","), t::PRIMARY)
+        }
+        (None, _) => ("Indisponible".into(), t::FAINT),
+    }
+}
+
+fn draw_dashed_rect(p: &egui::Painter, r: Rect, color: Color32) {
     let stroke = Stroke::new(1.0_f32, color);
-    let mut x = r.left();
-    while x < r.right() {
-        let end = (x + 6.0).min(r.right());
+    let mut x = r.left() + 6.0;
+    while x < r.right() - 6.0 {
+        let end = (x + 6.0).min(r.right() - 6.0);
         p.line_segment([pos2(x, r.top()), pos2(end, r.top())], stroke);
         p.line_segment([pos2(x, r.bottom()), pos2(end, r.bottom())], stroke);
         x += 12.0;
     }
-    let mut y = r.top();
-    while y < r.bottom() {
-        let end = (y + 6.0).min(r.bottom());
+    let mut y = r.top() + 6.0;
+    while y < r.bottom() - 6.0 {
+        let end = (y + 6.0).min(r.bottom() - 6.0);
         p.line_segment([pos2(r.left(), y), pos2(r.left(), end)], stroke);
         p.line_segment([pos2(r.right(), y), pos2(r.right(), end)], stroke);
         y += 12.0;
     }
 }
 
-fn pill(
-    p: &egui::Painter,
-    right_top: egui::Pos2,
-    text: &str,
-    fg: Color32,
-    bg: Color32,
-    dot: Option<Color32>,
-) {
-    let galley = p.layout_no_wrap(text.to_owned(), FontId::proportional(11.5), fg);
-    let pad_x = 8.0;
-    let dot_space = if dot.is_some() { 11.0 } else { 0.0 };
-    let w = galley.size().x + pad_x * 2.0 + dot_space;
-    let h = 22.0;
-    let rect = Rect::from_min_size(pos2(right_top.x - w, right_top.y), vec2(w, h));
-    p.rect_filled(rect, CornerRadius::same(11), bg);
-    if let Some(d) = dot {
-        p.circle_filled(pos2(rect.left() + pad_x + 3.0, rect.center().y), 3.2, d);
-    }
-    p.galley(
-        pos2(
-            rect.left() + pad_x + dot_space,
-            rect.center().y - galley.size().y / 2.0,
-        ),
-        galley,
-        fg,
-    );
-}
-
-fn card(
+fn draw_seat_row(
     ui: &mut egui::Ui,
-    r: Rect,
-    seat: Option<&Seat>,
+    seat: &Seat,
     number: usize,
-    notice: Option<&TimedNotice>,
+    selected: bool,
+    active_notice: Option<&TimedNotice>,
     reduced: bool,
 ) -> Option<Intent> {
-    let Some(seat) = seat else {
-        let id = ui.make_persistent_id(("overview-empty", number));
-        let response = ui.interact(r, id, Sense::click());
-        let hovered = response.hovered();
-        let p = ui.painter();
-        p.rect_filled(
+    let width = ui.available_width().max(220.0);
+    let height = 74.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+
+    let id = ui.make_persistent_id(("overview-seat-row", &seat.id));
+    let r = t::card_hover(ui, id.with("hover"), resp.hovered(), reduced, rect);
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(r, CornerRadius::same(14), t::SURFACE);
+        p.rect_stroke(
             r,
-            CornerRadius::same(12),
-            if hovered { t::SURFACE } else { t::CANVAS },
+            CornerRadius::same(14),
+            Stroke::new(1.25_f32, t::ACCENT),
+            StrokeKind::Inside,
         );
-        dashed(
-            p,
-            r.shrink(1.0),
-            if hovered { t::ACCENT } else { t::BORDER },
-        );
-        let circle_center = r.center() - vec2(0.0, 22.0);
-        p.circle_filled(
-            circle_center,
-            18.0,
-            if hovered {
-                t::ACCENT.gamma_multiply(0.22)
-            } else {
-                t::HOVER
-            },
-        );
-        p.text(
-            circle_center,
-            Align2::CENTER_CENTER,
-            "+",
-            t::title_font(20.0),
-            if hovered { t::ACCENT } else { t::SECONDARY },
-        );
-        p.text(
-            r.center() + vec2(0.0, 12.0),
-            Align2::CENTER_CENTER,
-            format!("Place {number} libre"),
-            t::title_font(15.0),
-            if hovered { t::ACCENT } else { t::PRIMARY },
-        );
-        p.text(
-            r.center() + vec2(0.0, 32.0),
-            Align2::CENTER_CENTER,
-            "Cliquer pour ajouter un joueur",
-            FontId::proportional(11.5),
+    }
+
+    // Avatar monogramme 36 px à gauche
+    let avatar_center = pos2(r.left() + 14.0 + 18.0, r.center().y);
+    t::avatar(
+        p,
+        avatar_center,
+        18.0,
+        &seat.account_name,
+        avatar_state_for(seat, active_notice),
+    );
+
+    // Pastille d'état à droite
+    let (pill_label, pill_bg, pill_fg, pill_dot, pill_mono) = if let Some(n) = active_notice {
+        (
+            notice::clock(n.remaining()),
+            t::WARN_SOFT,
+            t::WARN,
+            t::WARN,
+            true,
+        )
+    } else if seat.status == "Streaming" {
+        (
+            "Joue".to_owned(),
+            t::OK_SOFT,
+            t::OK,
+            t::pulse(ui.ctx(), &seat.status, reduced, t::OK),
+            false,
+        )
+    } else if seat.status == "Ready" {
+        ("Prêt".to_owned(), t::CANVAS, t::FAINT, t::FAINT, false)
+    } else {
+        let (label, color) = views::status(&seat.status);
+        let bg = if color == t::ERR {
+            t::ERR_SOFT
+        } else if color == t::WARN {
+            t::WARN_SOFT
+        } else {
+            t::CANVAS
+        };
+        (
+            label.to_owned(),
+            bg,
+            color,
+            t::pulse(ui.ctx(), &seat.status, reduced, color),
+            false,
+        )
+    };
+
+    let pill_font = if pill_mono {
+        FontId::monospace(11.5)
+    } else {
+        FontId::proportional(11.5)
+    };
+    let pill_galley = p.layout_no_wrap(pill_label, pill_font, pill_fg);
+    let pill_w = pill_galley.size().x + 26.0;
+    let pill_h = 24.0;
+    let pill_rect = Rect::from_min_size(
+        pos2(r.right() - 14.0 - pill_w, r.center().y - pill_h * 0.5),
+        vec2(pill_w, pill_h),
+    );
+    p.rect_filled(pill_rect, CornerRadius::same(99), pill_bg);
+    p.circle_filled(
+        pos2(pill_rect.left() + 10.0, pill_rect.center().y),
+        3.5,
+        pill_dot,
+    );
+    p.galley(
+        pos2(
+            pill_rect.left() + 18.0,
+            pill_rect.center().y - pill_galley.size().y * 0.5,
+        ),
+        pill_galley,
+        pill_fg,
+    );
+
+    // Résolution monospace discrète à gauche de la pastille (si la largeur le permet)
+    let res_text = format!("{}×{}", seat.width, seat.height);
+    let res_galley = p.layout_no_wrap(res_text, FontId::monospace(11.5), t::FAINT);
+    let res_w = res_galley.size().x;
+    let show_res = width >= 380.0;
+    let right_reserved = if show_res {
+        let res_x = pill_rect.left() - 12.0 - res_w;
+        p.galley(
+            pos2(res_x, r.center().y - res_galley.size().y * 0.5),
+            res_galley,
             t::FAINT,
         );
-        if response.clicked() {
-            return Some(Intent::AddSeat);
-        }
-        return None;
+        pill_w + 14.0 + 12.0 + res_w + 12.0
+    } else {
+        pill_w + 24.0
     };
 
-    let id = ui.make_persistent_id(("overview-card", &seat.id));
-    let hovered = ui.interact(r, id, Sense::hover()).hovered();
-    let r = t::card_hover(ui, id.with("hover"), hovered, reduced, r);
-    let p = ui.painter();
-    if notice.is_some() {
-        p.rect_stroke(
-            r,
-            CornerRadius::same(10),
-            Stroke::new(1.0_f32, t::ACCENT.gamma_multiply(0.55)),
-            StrokeKind::Inside,
-        );
-    }
+    // Colonne texte centrale : nom + puce PLACE N, activité dessous
+    let text_x = r.left() + 62.0;
+    let text_w = (r.width() - 62.0 - right_reserved).max(60.0);
 
-    let inner = r.shrink2(vec2(14.0, 0.0));
-    let compact = r.height() < 185.0;
-
-    // En-tête de carte : PLACE N + pastille d'état ou préavis non tronqué.
-    label(
-        p,
-        inner.left(),
-        r.top() + 14.0,
-        &format!("PLACE {number}"),
-        11.0,
-        t::FAINT,
-        80.0,
-    );
-    if let Some(n) = notice {
-        let short = n.label();
-        let compact_notice = short.split('·').next().unwrap_or(&short).trim();
-        let badge_text = if compact_notice.is_empty() {
-            "Préavis".to_owned()
-        } else {
-            format!("Fin {compact_notice}")
-        };
-        pill(
-            p,
-            pos2(inner.right(), r.top() + 10.0),
-            &badge_text,
-            n.color(),
-            n.color().gamma_multiply(0.16),
-            Some(n.color()),
-        );
-    } else {
-        let (state, color) = views::status(&seat.status);
-        let dot = t::pulse(ui.ctx(), &seat.status, reduced, color);
-        pill(
-            p,
-            pos2(inner.right(), r.top() + 10.0),
-            state,
-            color,
-            color.gamma_multiply(0.15),
-            Some(dot),
-        );
-    }
-
-    // Identité du joueur : avatar + nom + activité.
-    let avatar_y = r.top() + if compact { 60.0 } else { 68.0 };
-    views::avatar(
-        p,
-        pos2(inner.left() + 20.0, avatar_y),
-        20.0,
-        &seat.account_name,
-    );
-    let display_name = seat
-        .display_name
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(&seat.account_name);
-    title_label(
-        p,
-        inner.left() + 50.0,
-        avatar_y - 18.0,
-        display_name,
-        15.5,
-        t::PRIMARY,
-        (inner.width() - 52.0).max(20.0),
-    );
-    let activity = if seat.status == "Streaming" {
-        seat.launch_app
-            .as_deref()
-            .unwrap_or("Sur le bureau")
-            .to_owned()
-    } else if seat.status == "Ready" {
-        "En attente de connexion".into()
-    } else {
-        "Voir le détail de la place".into()
-    };
-    label(
-        p,
-        inner.left() + 50.0,
-        avatar_y + 3.0,
-        &activity,
-        12.0,
+    let chip_galley = p.layout_no_wrap(
+        format!("PLACE {number}"),
+        FontId::monospace(10.0),
         t::SECONDARY,
-        (inner.width() - 52.0).max(20.0),
+    );
+    let chip_w = chip_galley.size().x + 12.0;
+    let chip_h = 18.0;
+    let name_max_w = (text_w - chip_w - 8.0).max(40.0);
+    let mut name_job = egui::text::LayoutJob::simple_singleline(
+        seat.account_name.clone(),
+        t::title_font(15.0),
+        t::PRIMARY,
+    );
+    name_job.wrap = egui::text::TextWrapping::truncate_at_width(name_max_w);
+    let name_galley = p.layout_job(name_job);
+    let name_w = name_galley.size().x;
+    let top_y = r.top() + 16.0;
+    p.galley(pos2(text_x, top_y), name_galley, t::PRIMARY);
+
+    let chip_rect = Rect::from_min_size(
+        pos2(text_x + name_w + 8.0, top_y + 1.0),
+        vec2(chip_w, chip_h),
+    );
+    p.rect_filled(chip_rect, CornerRadius::same(4), t::CANVAS);
+    p.galley(
+        pos2(
+            chip_rect.left() + 6.0,
+            chip_rect.center().y - chip_galley.size().y * 0.5,
+        ),
+        chip_galley,
+        t::SECONDARY,
     );
 
-    // Chip télémétrie compacte (résolution · ips).
-    if !compact {
-        let chip_text = format!("{} × {} · {} i/s", seat.width, seat.height, seat.fps);
-        let chip_rect = Rect::from_min_size(
-            pos2(inner.left(), r.top() + 106.0),
-            vec2(inner.width(), 24.0),
-        );
-        p.rect_filled(chip_rect, CornerRadius::same(6), t::CANVAS);
-        p.rect_stroke(
-            chip_rect,
-            CornerRadius::same(6),
-            Stroke::new(1.0_f32, t::BORDER),
-            StrokeKind::Inside,
-        );
-        label(
-            p,
-            chip_rect.left() + 8.0,
-            chip_rect.top() + 4.5,
-            &chip_text,
-            11.5,
-            t::SECONDARY,
-            chip_rect.width() - 16.0,
-        );
-    }
-
-    // Ligne de séparation au-dessus des actions.
-    p.line_segment(
-        [
-            pos2(inner.left(), r.bottom() - 48.0),
-            pos2(inner.right(), r.bottom() - 48.0),
-        ],
-        Stroke::new(1.0_f32, t::BORDER),
+    let activity = seat_activity(seat);
+    paint_truncated(
+        p,
+        pos2(text_x, r.top() + 41.0),
+        &activity,
+        FontId::proportional(12.5),
+        t::SECONDARY,
+        text_w,
     );
 
-    // Barre d'actions : deux boutons équilibrés.
-    let btn_gap = 8.0;
-    let half_w = ((inner.width() - btn_gap) / 2.0).max(32.0);
-    let btn_y = r.bottom() - 39.0;
-    let left_rect = Rect::from_min_size(pos2(inner.left(), btn_y), vec2(half_w, 28.0));
-    let right_rect = Rect::from_min_size(
-        pos2(inner.left() + half_w + btn_gap, btn_y),
-        vec2(half_w, 28.0),
-    );
-
-    if let Some(n) = notice {
-        if ui
-            .put(
-                left_rect,
-                egui::Button::new(t::text("Aperçu", 12.5, t::ACCENT))
-                    .fill(t::HOVER)
-                    .corner_radius(6),
-            )
-            .clicked()
-        {
-            return Some(Intent::Preview(seat.id.clone()));
-        }
-        if n.notice.phase != NoticePhase::Closing
-            && ui
-                .put(
-                    right_rect,
-                    egui::Button::new(t::text("Annuler", 12.5, t::PRIMARY))
-                        .fill(t::HOVER)
-                        .corner_radius(6),
-                )
-                .clicked()
-        {
-            return Some(Intent::Cancel(seat.id.clone()));
-        }
+    if resp.clicked() {
+        Some(Intent::SelectSeat(seat.id.clone()))
     } else {
-        if ui
-            .put(
-                left_rect,
-                egui::Button::new(t::text("Aperçu", 12.5, t::PRIMARY))
-                    .fill(t::HOVER)
-                    .corner_radius(6),
-            )
-            .on_hover_text("Voir l’aperçu de la session")
-            .clicked()
-        {
-            return Some(Intent::Preview(seat.id.clone()));
-        }
-        if ui
-            .put(
-                right_rect,
-                egui::Button::new(t::text("Fermer", 12.5, t::SECONDARY))
-                    .fill(t::HOVER)
-                    .corner_radius(6),
-            )
-            .on_hover_text("Fermer la session de cette place")
-            .clicked()
-        {
-            return Some(Intent::ConfirmClose(seat.id.clone()));
-        }
+        None
     }
-    None
 }
 
-struct Meter {
-    name: String,
-    value: String,
-    ratio: f32,
+fn draw_add_free_seat_card(ui: &mut egui::Ui) -> bool {
+    let width = ui.available_width().max(220.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 48.0), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(14), t::SURFACE);
+    }
+    draw_dashed_rect(
+        p,
+        rect.shrink(1.0),
+        if resp.hovered() {
+            t::ACCENT_BORDER
+        } else {
+            t::BORDER_STRONG
+        },
+    );
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "+ Ajouter une place libre",
+        FontId::proportional(13.0),
+        if resp.hovered() {
+            t::PRIMARY
+        } else {
+            t::SECONDARY
+        },
+    );
+    resp.clicked()
+}
+
+fn draw_sparkline_tile(
+    ui: &mut egui::Ui,
+    label: &str,
+    current: Option<u32>,
+    samples: &[f32],
     color: Color32,
+) {
+    egui::Frame::new()
+        .fill(t::SURFACE)
+        .stroke(Stroke::new(1.0_f32, t::BORDER))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(t::text(label, 11.5, t::SECONDARY));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let value = current
+                        .map(|v| format!("{v} %"))
+                        .unwrap_or_else(|| "—".into());
+                    let val_color = if current.is_some() {
+                        t::PRIMARY
+                    } else {
+                        t::FAINT
+                    };
+                    ui.label(t::mono(value, 12.0, val_color));
+                });
+            });
+            ui.add_space(6.0);
+            let w = ui.available_width().max(40.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(w, 36.0), Sense::hover());
+            if samples.is_empty() {
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    "Indisponible",
+                    FontId::proportional(11.0),
+                    t::FAINT,
+                );
+            } else {
+                t::sparkline(ui.painter(), rect, samples, color);
+            }
+        });
 }
 
-fn go(used_mb: u64, total_mb: u64) -> String {
-    let _ = total_mb;
-    format!("{:.1} Go", used_mb as f64 / 1024.0).replace('.', ",")
+fn draw_issues_banner(ui: &mut egui::Ui, issues: &[String]) {
+    if issues.is_empty() {
+        return;
+    }
+    ui.add_space(10.0);
+    egui::Frame::new()
+        .fill(t::WARN_SOFT)
+        .stroke(Stroke::new(1.0_f32, t::WARN_BORDER))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (idx, message) in issues.iter().enumerate() {
+                if idx > 0 {
+                    ui.add_space(8.0);
+                }
+                let (title, advice) = views::issue(message);
+                ui.label(t::text(title, 12.5, t::WARN));
+                ui.label(t::text(advice, 11.5, t::SECONDARY));
+            }
+        });
 }
 
-fn meters(health: &Health) -> Vec<Meter> {
-    let mut list = Vec::new();
-    if let Some(cpu) = &health.cpu {
-        list.push(Meter {
-            name: "Processeur".into(),
-            value: format!("{} %", cpu.utilization_percent),
-            ratio: cpu.utilization_percent as f32 / 100.0,
-            color: if cpu.utilization_percent >= 80 {
+fn draw_host_load(ui: &mut egui::Ui, health: &Health, history: &LoadHistory) {
+    egui::Frame::new()
+        .fill(t::PANEL)
+        .stroke(Stroke::new(1.0_f32, t::BORDER))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t::title("Charge PC hôte", 15.0));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(t::mono(host_load_summary(health), 12.0, t::SECONDARY));
+                });
+            });
+            ui.add_space(12.0);
+
+            let cpu_samples: Vec<f32> = history.cpu.iter().copied().collect();
+            let gpu_samples: Vec<f32> = history.gpu.iter().copied().collect();
+            let enc_samples: Vec<f32> = history.encoder.iter().copied().collect();
+
+            let cpu_val = health.cpu.as_ref().map(|c| c.utilization_percent);
+            let gpu_val = health.gpu.as_ref().map(|g| g.utilization_percent);
+            let enc_val = health.gpu.as_ref().map(|g| g.encoder_utilization_percent);
+
+            let cpu_color = if cpu_val.is_some_and(|v| v >= 85) {
+                t::WARN
+            } else {
+                t::INFO
+            };
+            let gpu_color = if gpu_val.is_some_and(|v| v >= 90) {
                 t::WARN
             } else {
                 t::ACCENT
-            },
+            };
+            let enc_color = if enc_val.is_some_and(|v| v >= 90) {
+                t::WARN
+            } else {
+                t::OK
+            };
+
+            let gap = 10.0;
+            let avail = ui.available_width();
+            if avail >= 340.0 {
+                let tile_w = ((avail - gap * 2.0) / 3.0).floor().max(80.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.allocate_ui_with_layout(
+                        vec2(tile_w, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(tile_w);
+                            draw_sparkline_tile(ui, "CPU", cpu_val, &cpu_samples, cpu_color);
+                        },
+                    );
+                    ui.allocate_ui_with_layout(
+                        vec2(tile_w, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(tile_w);
+                            draw_sparkline_tile(ui, "GPU", gpu_val, &gpu_samples, gpu_color);
+                        },
+                    );
+                    ui.allocate_ui_with_layout(
+                        vec2(tile_w, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(tile_w);
+                            draw_sparkline_tile(ui, "Encodeur", enc_val, &enc_samples, enc_color);
+                        },
+                    );
+                });
+            } else {
+                draw_sparkline_tile(ui, "CPU", cpu_val, &cpu_samples, cpu_color);
+                ui.add_space(8.0);
+                draw_sparkline_tile(ui, "GPU", gpu_val, &gpu_samples, gpu_color);
+                ui.add_space(8.0);
+                draw_sparkline_tile(ui, "Encodeur", enc_val, &enc_samples, enc_color);
+            }
+
+            draw_issues_banner(ui, &health.health.issues);
         });
-    }
-    if let Some(gpu) = &health.gpu {
-        list.push(Meter {
-            name: "Graphique".into(),
-            value: format!("{} %", gpu.utilization_percent),
-            ratio: gpu.utilization_percent as f32 / 100.0,
-            color: t::ACCENT,
-        });
-        if gpu.vram_total_mb > 0 {
-            list.push(Meter {
-                name: format!("VRAM · {:.0} Go", gpu.vram_total_mb as f64 / 1024.0),
-                value: go(gpu.vram_used_mb, gpu.vram_total_mb),
-                ratio: gpu.vram_used_mb as f32 / gpu.vram_total_mb as f32,
-                color: t::OK,
-            });
-        }
-        list.push(Meter {
-            name: "Encodeur".into(),
-            value: format!("{} %", gpu.encoder_utilization_percent),
-            ratio: gpu.encoder_utilization_percent as f32 / 100.0,
-            color: t::MEMBERS[0],
-        });
-    }
-    if health.system_memory_mb > 0 {
-        let used = health
-            .system_memory_mb
-            .saturating_sub(health.available_memory_mb);
-        list.push(Meter {
-            name: format!(
-                "Mémoire · {:.0} Go",
-                health.system_memory_mb as f64 / 1024.0
-            ),
-            value: go(used, health.system_memory_mb),
-            ratio: used as f32 / health.system_memory_mb as f32,
-            color: t::MEMBERS[2],
-        });
-    }
-    list
 }
 
-fn meter_card(p: &egui::Painter, r: Rect, m: &Meter) {
-    p.rect_filled(r, CornerRadius::same(8), t::CANVAS);
+fn draw_master(ui: &mut egui::Ui, props: &Props<'_>, selected_id: Option<&str>) -> Option<Intent> {
+    let mut intent = None;
+
+    // En-tête : titre + sous-titre + bouton primaire "+ Place"
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(t::title("Console de contrôle", 24.0));
+            ui.add_space(2.0);
+            ui.label(t::text(
+                "Cliquez sur une place pour l'inspecter en direct à droite",
+                13.0,
+                t::SECONDARY,
+            ));
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let btn = egui::Button::new(
+                egui::RichText::new("+ Place")
+                    .size(13.5)
+                    .color(t::ON_ACCENT)
+                    .family(t::title_family()),
+            )
+            .fill(t::ACCENT)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(8))
+            .min_size(vec2(92.0, 34.0));
+            if ui.add(btn).clicked() {
+                intent = Some(Intent::AddSeat);
+            }
+        });
+    });
+    ui.add_space(16.0);
+
+    let total = (props.health.max_seats as usize).max(props.seats.len());
+    if props.seats.is_empty() && total == 0 {
+        views::empty(
+            ui,
+            "Aucune place configurée",
+            "Aucune place n’est disponible. Vérifiez la configuration du service ; les places apparaîtront ici dès leur création.",
+        );
+    } else {
+        for (i, seat) in props.seats.iter().enumerate() {
+            let notice = active_notice_for(props.notices, &seat.id);
+            let is_selected = selected_id == Some(seat.id.as_str());
+            if let Some(action) = draw_seat_row(ui, seat, i + 1, is_selected, notice, props.reduced)
+            {
+                intent = Some(action);
+            }
+            ui.add_space(10.0);
+        }
+        if props.seats.len() < total {
+            if draw_add_free_seat_card(ui) {
+                intent = Some(Intent::AddSeat);
+            }
+            ui.add_space(10.0);
+        }
+    }
+
+    ui.add_space(6.0);
+    draw_host_load(ui, props.health, props.load_history);
+
+    intent
+}
+
+fn draw_preview_thumbnail(ui: &mut egui::Ui, seat: &Seat) -> bool {
+    let width = ui.available_width().max(180.0);
+    let height = 145.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let p = ui.painter();
+
+    let tint = t::member_color(&seat.account_name);
+    let base_fill = t::CANVAS.lerp_to_gamma(tint, if resp.hovered() { 0.16 } else { 0.11 });
+    p.rect_filled(rect, CornerRadius::same(12), base_fill);
+
+    // Dégradé subtil en haut de la vignette (teinte member_color)
+    let top_band = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + height * 0.55));
+    p.rect_filled(
+        top_band,
+        CornerRadius {
+            nw: 12,
+            ne: 12,
+            sw: 0,
+            se: 0,
+        },
+        Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), 28),
+    );
     p.rect_stroke(
-        r,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, t::BORDER),
+        rect,
+        CornerRadius::same(12),
+        Stroke::new(
+            1.0_f32,
+            if resp.hovered() {
+                t::ACCENT_BORDER
+            } else {
+                t::BORDER
+            },
+        ),
         StrokeKind::Inside,
     );
-    let inner = r.shrink2(vec2(10.0, 10.0));
-    label(
-        p,
-        inner.left(),
-        inner.top(),
-        &m.name,
-        11.5,
+
+    let activity = inspector_activity(seat);
+    let specs = format!("{}×{} · {} i/s", seat.width, seat.height, seat.fps);
+    p.text(
+        pos2(rect.center().x, rect.top() + 36.0),
+        Align2::CENTER_CENTER,
+        activity,
+        t::title_font(16.0),
+        t::PRIMARY,
+    );
+    p.text(
+        pos2(rect.center().x, rect.top() + 62.0),
+        Align2::CENTER_CENTER,
+        specs,
+        FontId::monospace(12.0),
         t::SECONDARY,
         inner.width() * 0.65,
     );
@@ -431,199 +633,412 @@ fn meter_card(p: &egui::Painter, r: Rect, m: &Meter) {
         pos2(inner.left(), inner.bottom() - 8.0),
         vec2(inner.width(), 6.0),
     );
-    p.rect_filled(bar, CornerRadius::same(3), t::HOVER);
-    let filled_w =
-        (bar.width() * m.ratio.clamp(0.0, 1.0)).max(if m.ratio > 0.0 { 4.0 } else { 0.0 });
-    if filled_w > 0.0 {
-        p.rect_filled(
-            Rect::from_min_size(bar.min, vec2(filled_w, bar.height())),
-            CornerRadius::same(3),
-            accent,
-        );
-    }
+
+    let badge_text = "Cliquer pour ouvrir l'aperçu complet";
+    let badge_galley = p.layout_no_wrap(
+        badge_text.to_owned(),
+        FontId::proportional(11.5),
+        if resp.hovered() {
+            t::ACCENT
+        } else {
+            t::PRIMARY
+        },
+    );
+    let badge_w = (badge_galley.size().x + 24.0).min(rect.width() - 24.0);
+    let badge_h = 28.0;
+    let badge_rect = Rect::from_center_size(
+        pos2(rect.center().x, rect.bottom() - 30.0),
+        vec2(badge_w, badge_h),
+    );
+    p.rect_filled(badge_rect, CornerRadius::same(99), t::PANEL);
+    p.rect_stroke(
+        badge_rect,
+        CornerRadius::same(99),
+        Stroke::new(
+            1.0_f32,
+            if resp.hovered() {
+                t::ACCENT_BORDER
+            } else {
+                t::BORDER_STRONG
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    p.galley(
+        pos2(
+            badge_rect.center().x - badge_galley.size().x * 0.5,
+            badge_rect.center().y - badge_galley.size().y * 0.5,
+        ),
+        badge_galley,
+        t::PRIMARY,
+    );
+
+    resp.clicked()
 }
 
-pub fn show(
+fn draw_telemetry_tile(
     ui: &mut egui::Ui,
-    health: &Health,
-    seats: &[Seat],
-    notices: &[TimedNotice],
-    reduced: bool,
-) -> Option<Intent> {
-    let mut intent = None;
-    let width = ui.available_width().max(240.0);
-    let total = (health.max_seats as usize).max(seats.len());
-    let playing = seats.iter().filter(|s| s.status == "Streaming").count();
-
-    ui.horizontal_wrapped(|ui| {
-        ui.label(t::title(format!("{playing} / {total} places en jeu"), 26.0));
-        if width > 520.0 {
-            ui.add_space(12.0);
-            let (state, color) = views::health_label(&health.health.status);
-            views::badge(ui, state, color);
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if seats.len() < total
-                && ui
-                    .add(
-                        egui::Button::new(t::text("+ Nouvelle place", 13.0, t::ON_ACCENT))
-                            .fill(t::ACCENT)
-                            .corner_radius(8),
-                    )
-                    .clicked()
-            {
-                intent = Some(Intent::AddSeat);
+    title: &str,
+    value: &str,
+    value_color: Color32,
+    mono_value: bool,
+    sub: Option<&str>,
+) {
+    egui::Frame::new()
+        .fill(t::SURFACE)
+        .stroke(Stroke::new(1.0_f32, t::BORDER))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(t::text(title, 11.0, t::FAINT));
+            ui.add_space(4.0);
+            if mono_value {
+                ui.label(t::mono(value, 14.0, value_color));
+            } else {
+                ui.label(
+                    egui::RichText::new(value)
+                        .size(14.0)
+                        .color(value_color)
+                        .family(t::title_family()),
+                );
             }
-            if ui
-                .add(
-                    egui::Button::new(t::text("Toutes les places", 13.0, t::PRIMARY))
-                        .fill(t::HOVER)
-                        .corner_radius(8),
-                )
-                .clicked()
-            {
-                intent = Some(Intent::Seats);
+            if let Some(sub) = sub {
+                ui.add_space(2.0);
+                ui.label(t::mono(sub, 11.0, t::FAINT));
             }
         });
-    });
+}
 
-    ui.label(t::text(
-        format!(
-            "{} en attente · {}",
-            seats.iter().filter(|s| s.status == "Ready").count(),
-            match total.saturating_sub(seats.len()) {
-                0 => "aucune place libre".to_owned(),
-                1 => "1 place libre".to_owned(),
-                n => format!("{n} places libres"),
-            }
-        ),
-        13.0,
-        t::SECONDARY,
-    ));
-    ui.add_space(16.0);
-
-    if total == 0 {
-        views::empty(
-            ui,
-            "Aucune place configurée",
-            "Aucune place n’est disponible. Vérifiez la configuration du service ; les places apparaîtront ici dès leur création.",
-        );
-    } else {
-        let cols = if width >= 780.0 {
-            4
-        } else if width >= 440.0 {
-            2
-        } else {
-            1
-        };
-        let gap = 12.0;
-        let w = ((width - gap * (cols - 1) as f32) / cols as f32).max(140.0);
-        let height = if width < 520.0 { 166.0 } else { 196.0 };
-        let rows = total.div_ceil(cols);
-        for row in 0..rows {
-            let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-            for col in 0..cols {
-                let i = row * cols + col;
-                if i >= total {
-                    break;
+fn draw_inspector(
+    ui: &mut egui::Ui,
+    props: &Props<'_>,
+    seat: Option<&Seat>,
+    min_height: f32,
+) -> Option<Intent> {
+    let key = seat.map(|s| s.id.as_str()).unwrap_or("");
+    t::inspector_slide(ui, key, props.reduced, |ui| {
+        let mut intent = None;
+        egui::Frame::new()
+            .fill(t::PANEL)
+            .stroke(Stroke::new(1.0_f32, t::BORDER))
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::same(20))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if min_height > 0.0 {
+                    ui.set_min_height((min_height - 40.0).max(200.0));
                 }
-                let rect = Rect::from_min_size(
-                    pos2(area.left() + col as f32 * (w + gap), area.top()),
-                    vec2(w, height),
-                );
-                let notice = seats.get(i).and_then(|s| {
-                    notices
-                        .iter()
-                        .find(|n| n.active() && n.notice.seat_id == s.id)
-                });
-                if let Some(action) = card(ui, rect, seats.get(i), i + 1, notice, reduced) {
-                    intent = Some(action);
-                }
-            }
-            if row + 1 < rows {
-                ui.add_space(gap);
-            }
-        }
-    }
 
-    ui.add_space(18.0);
+                let Some(seat) = seat else {
+                    ui.add_space(48.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(t::title("Aucune place sélectionnée", 16.0));
+                        ui.add_space(6.0);
+                        ui.label(t::text(
+                            "Ajoutez ou sélectionnez une place à gauche pour l'inspecter en direct.",
+                            13.0,
+                            t::SECONDARY,
+                        ));
+                    });
+                    return;
+                };
 
-    // Carte unifiée : Ressources du PC + bandeau d'alerte intégré.
-    let list = meters(health);
-    let issues = &health.health.issues;
-    t::frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(t::title("Ressources du PC hôte", 16.0));
-        ui.add_space(10.0);
-        if list.is_empty() {
-            ui.label(t::text(
-                "Mesures indisponibles sur ce PC",
-                13.0,
-                t::SECONDARY,
-            ));
-        } else {
-            let avail = ui.available_width().max(200.0);
-            let cols = if avail >= 660.0 {
-                list.len().min(5)
-            } else if avail >= 380.0 {
-                3
-            } else {
-                2
-            };
-            let gap = 10.0;
-            let card_w = ((avail - gap * (cols - 1) as f32) / cols as f32).max(110.0);
-            let card_h = 56.0;
-            let rows = list.len().div_ceil(cols);
-            for row in 0..rows {
-                let (area, _) = ui.allocate_exact_size(vec2(avail, card_h), Sense::hover());
-                let p = ui.painter();
-                for col in 0..cols {
-                    let idx = row * cols + col;
-                    let Some(m) = list.get(idx) else { break };
-                    let rect = Rect::from_min_size(
-                        pos2(area.left() + col as f32 * (card_w + gap), area.top()),
-                        vec2(card_w, card_h),
+                let active_notice = active_notice_for(props.notices, &seat.id);
+                let device = seat_device_label(props.clients, &seat.id);
+
+                // En-tête : avatar + Inspecteur · <Nom> + appareil + bouton Œil
+                ui.horizontal(|ui| {
+                    let (av_rect, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
+                    t::avatar(
+                        ui.painter(),
+                        av_rect.center(),
+                        18.0,
+                        &seat.account_name,
+                        avatar_state_for(seat, active_notice),
                     );
-                    meter_card(p, rect, m);
-                }
-                if row + 1 < rows {
-                    ui.add_space(gap);
-                }
-            }
-        }
-        if !issues.is_empty() {
-            ui.add_space(12.0);
-            egui::Frame::new()
-                .fill(t::WARN.gamma_multiply(0.11))
-                .stroke(Stroke::new(1.0_f32, t::WARN.gamma_multiply(0.32)))
-                .corner_radius(8)
-                .inner_margin(10)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    for (i, message) in issues.iter().enumerate() {
-                        if i > 0 {
-                            ui.add_space(6.0);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.label(t::title(
+                            format!("Inspecteur · {}", seat.account_name),
+                            16.0,
+                        ));
+                        ui.label(t::text(device, 12.0, t::SECONDARY));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (btn_rect, btn_resp) =
+                            ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+                        let btn_resp = btn_resp
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Ouvrir l'aperçu en direct");
+                        let p = ui.painter();
+                        p.rect_filled(
+                            btn_rect,
+                            CornerRadius::same(8),
+                            if btn_resp.hovered() {
+                                t::HOVER
+                            } else {
+                                t::SURFACE
+                            },
+                        );
+                        p.rect_stroke(
+                            btn_rect,
+                            CornerRadius::same(8),
+                            Stroke::new(
+                                1.0_f32,
+                                if btn_resp.hovered() {
+                                    t::BORDER_STRONG
+                                } else {
+                                    t::BORDER
+                                },
+                            ),
+                            StrokeKind::Inside,
+                        );
+                        t::icon(
+                            p,
+                            btn_rect.shrink(8.0),
+                            t::Icon::Eye,
+                            if btn_resp.hovered() {
+                                t::ACCENT
+                            } else {
+                                t::PRIMARY
+                            },
+                        );
+                        if btn_resp.clicked() {
+                            intent = Some(Intent::Preview(seat.id.clone()));
                         }
-                        let (title, advice) = views::issue(message);
-                        ui.label(t::text(title, 13.0, t::WARN));
-                        ui.label(t::text(advice, 12.0, t::SECONDARY));
+                    });
+                });
+
+                ui.add_space(16.0);
+                if draw_preview_thumbnail(ui, seat) {
+                    intent = Some(Intent::Preview(seat.id.clone()));
+                }
+
+                ui.add_space(14.0);
+                // Grille 2 tuiles SURFACE : Connexion et VRAM
+                let (conn_label, conn_color) = views::status(&seat.status);
+                let conn_sub = if seat.session_id > 0 {
+                    Some(format!("Session n° {}", seat.session_id))
+                } else {
+                    None
+                };
+                let (vram_text, vram_color) = vram_tile_text(seat);
+                let vram_sub = seat.graphics_profile.as_deref();
+
+                let gap = 10.0;
+                let tile_w = ((ui.available_width() - gap) * 0.5).floor().max(100.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.allocate_ui_with_layout(
+                        vec2(tile_w, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(tile_w);
+                            draw_telemetry_tile(
+                                ui,
+                                "Connexion",
+                                conn_label,
+                                conn_color,
+                                false,
+                                conn_sub.as_deref(),
+                            );
+                        },
+                    );
+                    ui.allocate_ui_with_layout(
+                        vec2(tile_w, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(tile_w);
+                            draw_telemetry_tile(
+                                ui,
+                                "VRAM",
+                                &vram_text,
+                                vram_color,
+                                true,
+                                vram_sub,
+                            );
+                        },
+                    );
+                });
+
+                // Bandeau préavis actif (uniquement si un préavis tourne)
+                if let Some(n) = active_notice {
+                    ui.add_space(14.0);
+                    egui::Frame::new()
+                        .fill(t::WARN_SOFT)
+                        .stroke(Stroke::new(1.0_f32, t::WARN_BORDER))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(t::mono(
+                                    format!("⏱ Fin dans {}", notice::clock(n.remaining())),
+                                    13.0,
+                                    t::WARN,
+                                ));
+                                if n.notice.phase != NoticePhase::Closing {
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        let cancel_btn = egui::Button::new(
+                                            t::text("Annuler", 12.0, t::PRIMARY),
+                                        )
+                                        .fill(t::SURFACE)
+                                        .stroke(Stroke::new(1.0_f32, t::WARN_BORDER))
+                                        .corner_radius(CornerRadius::same(8))
+                                        .min_size(vec2(74.0, 26.0));
+                                        if ui.add(cancel_btn).clicked() {
+                                            intent = Some(Intent::CancelNotice(seat.id.clone()));
+                                        }
+                                    });
+                                }
+                            });
+                        });
+                }
+
+                // Pied séparé par un trait BORDER : 2 colonnes d'actions
+                ui.add_space(18.0);
+                let (sep_rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().line_segment(
+                    [sep_rect.left_center(), sep_rect.right_center()],
+                    Stroke::new(1.0_f32, t::BORDER),
+                );
+                ui.add_space(14.0);
+
+                let btn_w = ((ui.available_width() - gap) * 0.5).floor().max(100.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let msg_btn = egui::Button::new(
+                        egui::RichText::new("Envoyer un message")
+                            .size(13.0)
+                            .color(t::PRIMARY)
+                            .family(FontFamily::Proportional),
+                    )
+                    .fill(t::SURFACE)
+                    .stroke(Stroke::new(1.0_f32, t::BORDER))
+                    .corner_radius(CornerRadius::same(8))
+                    .min_size(vec2(btn_w, 36.0));
+                    if ui.add(msg_btn).clicked() {
+                        intent = Some(Intent::Message(seat.id.clone()));
+                    }
+
+                    if let Some(n) = active_notice {
+                        let can_cancel = n.notice.phase != NoticePhase::Closing;
+                        let cancel_btn = egui::Button::new(
+                            egui::RichText::new("Annuler préavis")
+                                .size(13.0)
+                                .color(t::WARN),
+                        )
+                        .fill(t::WARN_SOFT)
+                        .stroke(Stroke::new(1.0_f32, t::WARN_BORDER))
+                        .corner_radius(CornerRadius::same(8))
+                        .min_size(vec2(btn_w, 36.0));
+                        if ui.add_enabled(can_cancel, cancel_btn).clicked() {
+                            intent = Some(Intent::CancelNotice(seat.id.clone()));
+                        }
+                    } else {
+                        let notice_btn = egui::Button::new(
+                            egui::RichText::new("Préavis 5 min")
+                                .size(13.0)
+                                .color(t::WARN),
+                        )
+                        .fill(t::WARN_SOFT)
+                        .stroke(Stroke::new(1.0_f32, t::WARN_BORDER))
+                        .corner_radius(CornerRadius::same(8))
+                        .min_size(vec2(btn_w, 36.0));
+                        if ui.add(notice_btn).clicked() {
+                            intent = Some(Intent::Notice5Min(seat.id.clone()));
+                        }
                     }
                 });
-        }
-    });
+                if seat.session_id > 0 {
+                    ui.add_space(10.0);
+                    let close_btn = egui::Button::new(
+                        egui::RichText::new("Fermer la session").size(13.0).color(t::ERR),
+                    )
+                    .fill(t::ERR_SOFT)
+                    .stroke(Stroke::new(1.0_f32, t::ERR))
+                    .corner_radius(CornerRadius::same(8))
+                    .min_size(vec2(ui.available_width(), 36.0));
+                    if ui.add(close_btn).clicked() {
+                        intent = Some(Intent::ConfirmClose(seat.id.clone()));
+                    }
+                }
+            });
+        intent
+    })
+}
 
+pub fn show(ui: &mut egui::Ui, props: Props<'_>) -> Option<Intent> {
+    let width = ui.available_width().max(260.0);
+    let selected_seat = props
+        .selected_seat
+        .and_then(|id| props.seats.iter().find(|s| s.id == id))
+        .or_else(|| props.seats.first());
+    let selected_id = selected_seat.map(|s| s.id.as_str());
+
+    let mut intent = None;
+    if width >= 900.0 {
+        let gap = 16.0;
+        let left_w = ((width - gap) * 0.58).floor();
+        let right_w = (width - gap - left_w).max(260.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let left_resp =
+                ui.allocate_ui_with_layout(vec2(left_w, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_min_width(left_w);
+                    ui.set_max_width(left_w);
+                    draw_master(ui, &props, selected_id)
+                });
+            if left_resp.inner.is_some() {
+                intent = left_resp.inner;
+            }
+            let inspector_min_h = left_resp.response.rect.height().max(460.0);
+            let right_resp = ui.allocate_ui_with_layout(
+                vec2(right_w, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_min_width(right_w);
+                    ui.set_max_width(right_w);
+                    draw_inspector(ui, &props, selected_seat, inspector_min_h)
+                },
+            );
+            if right_resp.inner.is_some() {
+                intent = right_resp.inner;
+            }
+        });
+    } else {
+        if let Some(action) = draw_master(ui, &props, selected_id) {
+            intent = Some(action);
+        }
+        ui.add_space(16.0);
+        if let Some(action) = draw_inspector(ui, &props, selected_seat, 0.0) {
+            intent = Some(action);
+        }
+    }
     intent
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn demo_meters_only_real_fields() {
+    fn host_load_summary_formats_demo_health() {
         let (health, _) = crate::demo::data();
-        assert_eq!(meters(&health).len(), 5);
-        assert!(meters(&health)
-            .iter()
-            .all(|m| (0.0..=1.0).contains(&m.ratio)));
+        let summary = host_load_summary(&health);
+        assert!(summary.contains("CPU 78%"));
+        assert!(summary.contains("GPU 62%"));
+        assert!(summary.contains("VRAM 6,2/10 Go"));
+    }
+
+    #[test]
+    fn vram_tile_uses_real_seat_fields() {
+        let (_, seats) = crate::demo::data();
+        let (camille, _) = vram_tile_text(&seats[0]);
+        assert_eq!(camille, "2,0 / 3,0 Go");
+        let (lea, _) = vram_tile_text(&seats[2]);
+        assert_eq!(lea, "Budget 2,0 Go");
     }
 }

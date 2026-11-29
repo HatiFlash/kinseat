@@ -52,6 +52,8 @@ pub struct Settings {
     pub pin_salt: String,
     pub pin_hash: String,
     pub device_id: String,
+    #[serde(default)]
+    pub reduced_motion: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -102,6 +104,7 @@ impl Default for Settings {
             pin_salt: String::new(),
             pin_hash: String::new(),
             device_id: String::new(),
+            reduced_motion: false,
         }
     }
 }
@@ -180,5 +183,21 @@ mod tests {
         assert_eq!(original.resolution, "Automatique");
         let mut changed = original;
         changed.shortcuts[1] = changed.shortcuts[0].clone();
+    }
+
+    #[test]
+    fn deserializes_without_reduced_motion() {
+        let legacy = serde_json::json!({
+            "resolution": "1920x1080",
+            "pseudo": "Alice"
+        });
+        let restored: Settings = serde_json::from_value(legacy).unwrap();
+        assert!(!restored.reduced_motion);
+        assert_eq!(restored.resolution, "1920x1080");
+        assert_eq!(restored.pseudo, "Alice");
+
+        let enabled: Settings =
+            serde_json::from_value(serde_json::json!({"reduced_motion": true})).unwrap();
+        assert!(enabled.reduced_motion);
     }
 }

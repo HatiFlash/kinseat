@@ -132,6 +132,17 @@ pub struct Panel {
     /// Ready seats seen at the previous frame: the hidden request comes back only when a seat
     /// becomes ready (e.g. created after « Aller aux places »), not on every frame.
     ready_before: usize,
+    /// Modale animée « Demande d'accès » ouverte (via « Examiner » ou `--demo-join`).
+    modal_open: bool,
+    modal_request: Option<String>,
+    modal: theme::AnimatedModal,
+    /// Demandes dont le toast a été ignoré (ne réaffiche pas le toast sans refuser la demande).
+    toast_dismissed: HashSet<String>,
+    /// Dernière demande affichée dans le toast (conservée pendant l'animation de sortie).
+    last_toast_req: Option<JoinRequest>,
+    /// Horodatage d'appairage réussi pour auto-fermeture du toast d'info après 3 s.
+    paired_at: HashMap<String, f64>,
+    closing_to_seats: bool,
 }
 
 impl Panel {
@@ -143,6 +154,8 @@ impl Panel {
             .collect();
         self.refusing.retain(|id| pending.contains(id.as_str()));
         self.choice.retain(|id, _| pending.contains(id.as_str()));
+        self.toast_dismissed
+            .retain(|id| pending.contains(id.as_str()));
         for (id, tracked) in &mut self.tracked {
             if let Some(request) = list.iter().find(|r| &r.id == id) {
                 tracked.progress = match request.status.as_str() {
@@ -247,6 +260,7 @@ impl Panel {
 
     pub fn dismiss(&mut self, request_id: &str) {
         self.tracked.retain(|(id, _)| id != request_id);
+        self.paired_at.remove(request_id);
     }
 
     #[cfg(test)]
@@ -265,6 +279,9 @@ impl Panel {
             status: "pending".into(),
             message: None,
         }]);
+        self.modal_open = true;
+        self.modal_request = Some("demo-join".into());
+        self.modal.reset();
     }
 
     /// Démonstration : l'appareil est associé tout de suite.
@@ -285,209 +302,391 @@ impl Panel {
     ) -> Vec<Action> {
         let mut actions = Vec::new();
         let ready = ready_seats(seats);
-        if ready.len() > self.ready_before {
+        if ready.len() > self.ready_before && self.hidden {
             self.hidden = false;
+            self.modal_open = true;
+            self.modal.reset();
         }
         self.ready_before = ready.len();
         let pending: Vec<JoinRequest> = self.pending().into_iter().cloned().collect();
         if self.hidden && pending.first().map(|r| &r.id) != self.hidden_for.as_ref() {
             self.hidden = pending.is_empty();
         }
-        if let Some(request) = pending.first().filter(|_| !self.hidden) {
-            let mut choice = self.effective_choice(&request.id, seats);
-            let selected_seat = choice
-                .as_ref()
-                .and_then(|id| ready.iter().find(|s| &s.id == id));
-            let initial = selected_seat
-                .and_then(|seat| seat.graphics_profile.as_deref())
-                .unwrap_or("Balanced");
-            let (previous_seat, mut graphics) =
-                self.profiles.get(&request.id).cloned().unwrap_or_else(|| {
-                    (String::new(), kinseat_ipc::GraphicsChoice::preset(initial))
-                });
-            if choice.as_deref() != Some(previous_seat.as_str()) {
-                graphics = kinseat_ipc::GraphicsChoice::preset(initial);
-            }
-            let screen = ctx.screen_rect();
-            egui::Area::new(egui::Id::new("join-request-scrim"))
-                .order(egui::Order::Middle)
-                .fixed_pos(screen.min)
-                .show(ctx, |ui| {
-                    let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-                    ui.painter()
-                        .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(145));
-                });
-            let keys = theme::modal_keys(ctx, egui::Id::new("join-request"), true);
-            if keys.esc {
-                // Échap : replie la demande en bandeau, sans la refuser.
-                self.hidden = true;
-                self.hidden_for = pending.first().map(|r| r.id.clone());
-            }
-            egui::Window::new("Demande d'accès")
-                .id(egui::Id::new("join-request"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .max_width(480.0)
-                .show(ctx, |ui| {
-                    ui.set_width(440.0);
-                    ui.label(theme::text(
-                        format!(
-                            "{} ({}, {}) demande à rejoindre ce PC",
-                            request.pseudo, request.device, request.address
-                        ),
-                        15.0,
-                        theme::PRIMARY,
-                    ));
-                    ui.add_space(12.0);
-                    if ready.is_empty() {
-                        ui.label(theme::text(
-                            "Créez ou démarrez d'abord une place",
-                            14.0,
-                            theme::WARN,
-                        ));
-                    } else {
-                        ui.label("Place");
-                        let selected = choice
-                            .as_ref()
-                            .and_then(|id| ready.iter().find(|s| &s.id == id))
-                            .map(|s| seat_label(s).to_owned())
-                            .unwrap_or_default();
-                        egui::ComboBox::from_id_salt("join-seat")
-                            .selected_text(selected)
-                            .width(330.0)
-                            .show_ui(ui, |ui| {
-                                for seat in &ready {
-                                    ui.selectable_value(
-                                        &mut choice,
-                                        Some(seat.id.clone()),
-                                        seat_label(seat),
-                                    );
-                                }
+        if pending.is_empty() && self.modal_open {
+            self.modal_open = false;
+            self.modal.reset();
+        }
+        if self.modal_open {
+            let selected_request = self
+                .modal_request
+                .as_deref()
+                .and_then(|id| pending.iter().find(|request| request.id == id))
+                .or_else(|| pending.first());
+            if let Some(request) = selected_request {
+                let mut choice = self.effective_choice(&request.id, seats);
+                let selected_seat = choice
+                    .as_ref()
+                    .and_then(|id| ready.iter().find(|s| &s.id == id));
+                let initial = selected_seat
+                    .and_then(|seat| seat.graphics_profile.as_deref())
+                    .unwrap_or("Balanced");
+                let (previous_seat, mut graphics) =
+                    self.profiles.get(&request.id).cloned().unwrap_or_else(|| {
+                        (String::new(), kinseat_ipc::GraphicsChoice::preset(initial))
+                    });
+                if choice.as_deref() != Some(previous_seat.as_str()) {
+                    graphics = kinseat_ipc::GraphicsChoice::preset(initial);
+                }
+                let modal_state = self.modal.show(
+                    ctx,
+                    egui::Id::new("join-request"),
+                    460.0,
+                    reduced,
+                    |ui, close_req| {
+                        ui.label(theme::title("Demande d'accès", 18.0));
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            let (av_rect, _) = ui
+                                .allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
+                            theme::avatar(
+                                ui.painter(),
+                                av_rect.center(),
+                                16.0,
+                                &request.pseudo,
+                                theme::AvatarState::Idle,
+                            );
+                            ui.vertical(|ui| {
+                                ui.label(theme::text(
+                                    format!("{} demande à rejoindre ce PC", request.pseudo),
+                                    14.5,
+                                    theme::PRIMARY,
+                                ));
+                                ui.horizontal(|ui| {
+                                    ui.label(theme::text(&request.device, 12.5, theme::SECONDARY));
+                                    ui.label(theme::mono(&request.address, 12.5, theme::FAINT));
+                                });
                             });
-                        if let Some(id) = &choice {
-                            if previous_seat != *id {
-                                let profile = ready
-                                    .iter()
-                                    .find(|s| &s.id == id)
-                                    .and_then(|s| s.graphics_profile.as_deref())
-                                    .unwrap_or("Balanced");
-                                graphics = kinseat_ipc::GraphicsChoice::preset(profile);
+                        });
+                        ui.add_space(12.0);
+                        if ready.is_empty() {
+                            ui.label(theme::text(
+                                "Créez ou démarrez d'abord une place",
+                                14.0,
+                                theme::WARN,
+                            ));
+                        } else {
+                            ui.label(theme::text("Place", 13.0, theme::SECONDARY));
+                            let selected = choice
+                                .as_ref()
+                                .and_then(|id| ready.iter().find(|s| &s.id == id))
+                                .map(|s| seat_label(s).to_owned())
+                                .unwrap_or_default();
+                            egui::ComboBox::from_id_salt("join-seat")
+                                .selected_text(selected)
+                                .width(340.0)
+                                .show_ui(ui, |ui| {
+                                    for seat in &ready {
+                                        ui.selectable_value(
+                                            &mut choice,
+                                            Some(seat.id.clone()),
+                                            seat_label(seat),
+                                        );
+                                    }
+                                });
+                            if let Some(id) = &choice {
+                                if previous_seat != *id {
+                                    let profile = ready
+                                        .iter()
+                                        .find(|s| &s.id == id)
+                                        .and_then(|s| s.graphics_profile.as_deref())
+                                        .unwrap_or("Balanced");
+                                    graphics = kinseat_ipc::GraphicsChoice::preset(profile);
+                                }
+                                ui.add_space(8.0);
+                                crate::graphics::selector(ui, "join-graphics", &mut graphics);
+                                crate::graphics::gauge(ui, budget, &graphics, reduced);
                             }
-                            ui.add_space(8.0);
-                            crate::graphics::selector(ui, "join-graphics", &mut graphics);
-                            crate::graphics::gauge(ui, budget, &graphics, reduced);
                         }
-                    }
-                    if let Some(error) = self.errors.get(&request.id) {
-                        ui.add_space(6.0);
-                        ui.label(theme::text(error, 13.0, theme::ERR));
-                    }
-                    if pending.len() > 1 {
-                        ui.add_space(6.0);
-                        ui.label(theme::text(
-                            format!("{} autre(s) demande(s) en attente.", pending.len() - 1),
-                            13.0,
-                            theme::SECONDARY,
-                        ));
-                    }
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        if let Some(seat_id) = choice.clone().filter(|_| !ready.is_empty()) {
+                        if let Some(error) = self.errors.get(&request.id) {
+                            ui.add_space(6.0);
+                            ui.label(theme::text(error, 13.0, theme::ERR));
+                        }
+                        if pending.len() > 1 {
+                            ui.add_space(6.0);
+                            ui.label(theme::text(
+                                format!("{} autre(s) demande(s) en attente.", pending.len() - 1),
+                                13.0,
+                                theme::SECONDARY,
+                            ));
+                        }
+                        ui.add_space(14.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if let Some(seat_id) = choice.clone().filter(|_| !ready.is_empty()) {
+                                if ui
+                                    .add(
+                                        egui::Button::new(theme::text(
+                                            "Accepter",
+                                            13.5,
+                                            theme::ON_ACCENT,
+                                        ))
+                                        .fill(theme::ACCENT)
+                                        .corner_radius(egui::CornerRadius::same(8)),
+                                    )
+                                    .clicked()
+                                {
+                                    actions.push(Action::Accept {
+                                        request_id: request.id.clone(),
+                                        seat_id,
+                                        graphics: graphics.clone(),
+                                    });
+                                }
+                            }
                             if ui
                                 .add(
                                     egui::Button::new(theme::text(
-                                        "Accepter",
-                                        14.0,
-                                        theme::ON_ACCENT,
+                                        "Créer une place",
+                                        13.5,
+                                        theme::PRIMARY,
                                     ))
-                                    .fill(theme::ACCENT),
+                                    .fill(theme::SURFACE)
+                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                                    .corner_radius(egui::CornerRadius::same(8)),
                                 )
                                 .clicked()
                                 || keys.enter
                             {
-                                actions.push(Action::Accept {
+                                actions.push(Action::CreateSeat {
                                     request_id: request.id.clone(),
-                                    seat_id,
                                     graphics: graphics.clone(),
                                 });
                             }
-                        }
-                        let create_btn = if ready.is_empty() {
-                            egui::Button::new(theme::text(
-                                "Créer une place",
-                                14.0,
-                                theme::ON_ACCENT,
-                            ))
-                            .fill(theme::ACCENT)
-                        } else {
-                            egui::Button::new("Créer une place")
-                        };
-                        if ui.add(create_btn).clicked() {
-                            actions.push(Action::CreateSeat {
-                                request_id: request.id.clone(),
-                                graphics: graphics.clone(),
-                            });
-                        }
-                        if ui.button("Aller aux places").clicked() {
-                            actions.push(Action::GoToSeats);
-                        }
-                        if ui.button("Refuser").clicked() {
-                            actions.push(Action::Refuse(request.id.clone()));
-                        }
-                    });
-                });
-            if let Some(choice) = choice {
-                self.profiles
-                    .insert(request.id.clone(), (choice.clone(), graphics));
-                self.choice.insert(request.id.clone(), choice);
-            }
-        } else if let Some(first) = pending.first() {
-            egui::Window::new("Demande d'accès en attente")
-                .id(egui::Id::new("join-request-banner"))
-                .title_bar(false)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::RIGHT_TOP, [-16.0, 16.0])
-                .show(ctx, |ui| {
-                    ui.label(theme::text(
-                        format!("{} attend une réponse.", first.pseudo),
-                        13.0,
-                        theme::SECONDARY,
-                    ));
-                    if ui.button("Afficher la demande").clicked() {
-                        self.hidden = false;
-                    }
-                });
-        }
-        if !self.tracked.is_empty() {
-            egui::Window::new("Association d'appareil")
-                .id(egui::Id::new("join-progress"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0])
-                .show(ctx, |ui| {
-                    ui.set_width(340.0);
-                    for (id, tracked) in &self.tracked {
-                        let color = match tracked.progress {
-                            Progress::Pairing => theme::SECONDARY,
-                            Progress::Paired => theme::OK,
-                            Progress::Failed(_) => theme::ERR,
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(theme::text(tracked.text(), 14.0, color));
-                            if tracked.progress != Progress::Pairing
-                                && ui.small_button("Fermer").clicked()
+                            if ui
+                                .add(
+                                    egui::Button::new(theme::text(
+                                        "Aller aux places",
+                                        13.0,
+                                        theme::SECONDARY,
+                                    ))
+                                    .fill(theme::SURFACE)
+                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                                    .corner_radius(egui::CornerRadius::same(8)),
+                                )
+                                .clicked()
                             {
-                                actions.push(Action::Dismiss(id.clone()));
+                                actions.push(Action::GoToSeats);
+                                *close_req = true;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(theme::text("Refuser", 13.0, theme::ERR))
+                                        .fill(theme::ERR_SOFT)
+                                        .stroke(egui::Stroke::new(1.0_f32, theme::ERR))
+                                        .corner_radius(egui::CornerRadius::same(8)),
+                                )
+                                .clicked()
+                            {
+                                actions.push(Action::Refuse(request.id.clone()));
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(theme::text(
+                                        "Annuler",
+                                        13.0,
+                                        theme::SECONDARY,
+                                    ))
+                                    .fill(theme::SURFACE)
+                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                                    .corner_radius(egui::CornerRadius::same(8)),
+                                )
+                                .clicked()
+                            {
+                                *close_req = true;
                             }
                         });
+                    },
+                );
+                if let Some(choice) = choice {
+                    self.profiles
+                        .insert(request.id.clone(), (choice.clone(), graphics));
+                    self.choice.insert(request.id.clone(), choice);
+                }
+                if modal_state == theme::ModalAction::Closed {
+                    self.modal_open = false;
+                    self.modal_request = None;
+                    self.modal.reset();
+                    if self.closing_to_seats {
+                        self.hidden = true;
+                        self.hidden_for = Some(request.id.clone());
+                        self.closing_to_seats = false;
+                    } else {
+                        self.toast_dismissed.insert(request.id.clone());
                     }
-                });
+                }
+            }
         }
+        let toast_req = if !self.modal_open && !self.hidden {
+            pending
+                .iter()
+                .find(|r| !self.toast_dismissed.contains(&r.id))
+        } else {
+            None
+        };
+        if let Some(req) = toast_req {
+            self.last_toast_req = Some(req.clone());
+        }
+        let toast_visible = toast_req.is_some();
+        let mut open_from_toast = false;
+        let mut dismiss_toast_id: Option<String> = None;
+        theme::toast(
+            ctx,
+            egui::Id::new("join-request-toast"),
+            toast_visible,
+            reduced,
+            |ui| {
+                ui.set_width(320.0);
+                if let Some(req) = &self.last_toast_req {
+                    ui.horizontal(|ui| {
+                        let (av_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+                        theme::avatar(
+                            ui.painter(),
+                            av_rect.center(),
+                            14.0,
+                            &req.pseudo,
+                            theme::AvatarState::Idle,
+                        );
+                        ui.vertical(|ui| {
+                            ui.label(theme::title("Demande d'accès", 14.0));
+                            ui.horizontal(|ui| {
+                                ui.label(theme::text(
+                                    format!("{} · {}", req.pseudo, req.device),
+                                    12.5,
+                                    theme::PRIMARY,
+                                ));
+                                ui.label(theme::mono(&req.address, 12.0, theme::FAINT));
+                            });
+                        });
+                    });
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(theme::text("Examiner", 13.0, theme::ON_ACCENT))
+                                    .fill(theme::ACCENT)
+                                    .corner_radius(egui::CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
+                            open_from_toast = true;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(theme::text("Ignorer", 13.0, theme::SECONDARY))
+                                    .fill(theme::SURFACE)
+                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                                    .corner_radius(egui::CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
+                            dismiss_toast_id = Some(req.id.clone());
+                        }
+                    });
+                }
+            },
+        );
+        if open_from_toast {
+            self.modal_open = true;
+            self.modal_request = self.last_toast_req.as_ref().map(|r| r.id.clone());
+            self.modal.reset();
+        }
+        if let Some(id) = dismiss_toast_id {
+            self.toast_dismissed.insert(id);
+        }
+        if !self.modal_open && self.hidden {
+            if let Some(first) = pending.first() {
+                egui::Area::new(egui::Id::new("join-request-banner"))
+                    .order(egui::Order::Foreground)
+                    .anchor(egui::Align2::RIGHT_TOP, [-16.0, 16.0])
+                    .show(ctx, |ui| {
+                        theme::frame().inner_margin(12).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(theme::text(
+                                    format!("{} attend une réponse.", first.pseudo),
+                                    13.0,
+                                    theme::SECONDARY,
+                                ));
+                                if ui
+                                    .add(
+                                        egui::Button::new(theme::text(
+                                            "Afficher la demande",
+                                            12.5,
+                                            theme::ACCENT,
+                                        ))
+                                        .fill(theme::ACCENT_SOFT)
+                                        .corner_radius(egui::CornerRadius::same(8)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.hidden = false;
+                                    self.modal_open = true;
+                                    self.modal.reset();
+                                }
+                            });
+                        });
+                    });
+            }
+        }
+        let now = ctx.input(|i| i.time);
+        for (id, tracked) in &self.tracked {
+            if tracked.progress == Progress::Paired {
+                let since = *self.paired_at.entry(id.clone()).or_insert(now);
+                if now - since >= 3.0 {
+                    actions.push(Action::Dismiss(id.clone()));
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+            }
+        }
+        let show_progress = !self.tracked.is_empty() && !toast_visible;
+        theme::toast(
+            ctx,
+            egui::Id::new("join-progress"),
+            show_progress,
+            reduced,
+            |ui| {
+                ui.set_width(320.0);
+                ui.label(theme::title("Association d'appareil", 14.0));
+                ui.add_space(6.0);
+                for (id, tracked) in &self.tracked {
+                    let color = match tracked.progress {
+                        Progress::Pairing => theme::SECONDARY,
+                        Progress::Paired => theme::OK,
+                        Progress::Failed(_) => theme::ERR,
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(theme::text(tracked.text(), 13.5, color));
+                        if tracked.progress != Progress::Pairing
+                            && ui
+                                .add(
+                                    egui::Button::new(theme::text(
+                                        "Fermer",
+                                        12.0,
+                                        theme::SECONDARY,
+                                    ))
+                                    .fill(theme::SURFACE)
+                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                                    .corner_radius(egui::CornerRadius::same(8)),
+                                )
+                                .clicked()
+                        {
+                            actions.push(Action::Dismiss(id.clone()));
+                        }
+                    });
+                }
+            },
+        );
         if actions.iter().any(|a| matches!(a, Action::GoToSeats)) {
-            self.hidden = true;
-            self.hidden_for = pending.first().map(|r| r.id.clone());
+            self.closing_to_seats = true;
         }
         actions
     }
@@ -624,6 +823,29 @@ mod tests {
         p.apply_list(l);
         assert!(p.pending().is_empty());
         assert!(p.refusing.is_empty());
+    }
+
+    #[test]
+    fn ignored_toast_is_not_a_refusal_and_does_not_reappear_on_poll() {
+        let mut panel = Panel::default();
+        panel.apply_list(list());
+        panel.toast_dismissed.insert("r1".into());
+        assert_eq!(panel.pending().len(), 1);
+        panel.apply_list(list());
+        assert!(panel.toast_dismissed.contains("r1"));
+        assert!(panel.refusing.is_empty());
+        let mut resolved = list();
+        resolved[0].status = "expired".into();
+        panel.apply_list(resolved);
+        assert!(!panel.toast_dismissed.contains("r1"));
+    }
+
+    #[test]
+    fn demo_join_still_opens_request_modal() {
+        let mut panel = Panel::default();
+        panel.demo_request();
+        assert!(panel.modal_open);
+        assert_eq!(panel.pending()[0].id, "demo-join");
     }
 
     #[test]

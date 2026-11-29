@@ -15,7 +15,26 @@ mod theme;
 
 use device::Device;
 use egui::{pos2, vec2, Align2, Color32, Key, RichText, Sense, Stroke, StrokeKind};
-use recommend::{recommend, same_ratio_options, Decoder};
+use recommend::{recommend, same_ratio_options, Decoder, ScreenSpec};
+
+fn recommended_quality(screen: ScreenSpec, codec: &str) -> String {
+    let decoder = match codec {
+        "AV1" => Decoder::Av1,
+        "HEVC" => Decoder::Hevc,
+        "H.264" => Decoder::H264,
+        _ => Decoder::Unknown,
+    };
+    let profile = recommend(screen, None, None, decoder);
+    format!(
+        "Estimation (40 Mb/s, latence inconnue) : {} × {} · {} i/s · {} Mb/s · {} — {}",
+        profile.width,
+        profile.height,
+        profile.fps,
+        profile.bitrate_mbps,
+        profile.codec,
+        profile.explanation
+    )
+}
 use settings::Settings;
 
 /// Raccourcis clavier de Moonlight Qt 6.2 pendant un flux.
@@ -36,7 +55,7 @@ use std::{
 };
 use theme as t;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Screen {
     Search,
     Pair,
@@ -111,6 +130,7 @@ struct Client {
     code: String,
     error: bool,
     member: usize,
+    game: usize,
     attempts: u8,
     session: Session,
     menu: bool,
@@ -143,6 +163,8 @@ struct Client {
     #[cfg(windows)]
     shortcut_rx: Option<std::sync::mpsc::Receiver<()>>,
     manual_entry: bool,
+    manual_modal: t::AnimatedModal,
+    selected_host_addr: Option<String>,
 }
 fn text(ui: &mut egui::Ui, label: impl Into<String>, size: f32, color: Color32) {
     ui.label(RichText::new(label.into()).size(size).color(color));
@@ -176,12 +198,6 @@ fn card(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
             ui.vertical(f);
         });
 }
-fn fixed_card(ui: &mut egui::Ui, width: f32, f: impl FnOnce(&mut egui::Ui)) {
-    ui.vertical(|ui| {
-        ui.set_max_width(width);
-        card(ui, f);
-    });
-}
 fn action(ui: &mut egui::Ui, s: &str, primary: bool) -> bool {
     let color = if primary { t::ON_ACCENT } else { t::PRIMARY };
     ui.add_sized(
@@ -192,13 +208,244 @@ fn action(ui: &mut egui::Ui, s: &str, primary: bool) -> bool {
     )
     .clicked()
 }
-fn avatar(ui: &mut egui::Ui, member: usize, diameter: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(diameter + 8.0, diameter + 8.0), Sense::hover());
-    let p = ui.painter();
-    let c = rect.center();
-    p.circle_stroke(c, diameter / 2.0 + 3.0, Stroke::new(2.0_f32, t::ACCENT));
-    t::draw_avatar(p, c, diameter / 2.0, t::MEMBERS[member % t::MEMBERS.len()]);
+pub(crate) fn split_stage(
+    ui: &mut egui::Ui,
+    fraction: f32,
+    left: impl FnOnce(&mut egui::Ui),
+    right: impl FnOnce(&mut egui::Ui),
+) {
+    let width = ui.available_width();
+    if width < 900.0 {
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            panel_card(ui, left);
+            ui.add_space(12.0);
+            panel_card(ui, right);
+        });
+    } else {
+        let gap = 16.0;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.vertical(|ui| {
+                ui.set_width((width - gap) * fraction);
+                panel_card(ui, left);
+            });
+            ui.vertical(|ui| {
+                ui.set_width((width - gap) * (1.0 - fraction));
+                panel_card(ui, right);
+            });
+        });
+    }
 }
+
+pub(crate) fn profile_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    detail: &str,
+    selected: bool,
+    locked: bool,
+) -> bool {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 76.0), Sense::click());
+    let p = ui.painter();
+    p.rect_filled(rect, 10, if selected { t::SURFACE } else { t::PANEL });
+    p.rect_stroke(
+        rect,
+        10,
+        Stroke::new(1.0_f32, if selected { t::ACCENT } else { t::BORDER }),
+        StrokeKind::Inside,
+    );
+    t::avatar(
+        p,
+        pos2(rect.left() + 32.0, rect.center().y),
+        21.0,
+        name,
+        t::AvatarState::Idle,
+    );
+    p.text(
+        pos2(rect.left() + 64.0, rect.top() + 26.0),
+        Align2::LEFT_CENTER,
+        name,
+        t::title_font(17.0),
+        t::PRIMARY,
+    );
+    p.text(
+        pos2(rect.left() + 64.0, rect.top() + 53.0),
+        Align2::LEFT_CENTER,
+        detail,
+        egui::FontId::monospace(12.0),
+        t::FAINT,
+    );
+    if locked {
+        t::icon(
+            p,
+            egui::Rect::from_center_size(
+                pos2(rect.right() - 25.0, rect.center().y),
+                vec2(22.0, 22.0),
+            ),
+            t::Icon::Lock,
+            t::SECONDARY,
+        );
+    }
+    response.clicked()
+}
+
+pub(crate) fn pin_boxes(ui: &mut egui::Ui, code: &str, count: usize, error: bool) {
+    ui.horizontal(|ui| {
+        for i in 0..count {
+            let (r, _) = ui.allocate_exact_size(vec2(48.0, 56.0), Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(r, 8, t::SURFACE);
+            p.rect_stroke(
+                r,
+                8,
+                Stroke::new(
+                    1.0_f32,
+                    if error {
+                        t::ERR
+                    } else if i < code.len() {
+                        t::ACCENT
+                    } else {
+                        t::BORDER
+                    },
+                ),
+                StrokeKind::Inside,
+            );
+            if i < code.len() {
+                p.text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    "●",
+                    egui::FontId::monospace(20.0),
+                    t::PRIMARY,
+                );
+            }
+        }
+    });
+}
+
+pub(crate) fn numeric_pad(ui: &mut egui::Ui) -> Option<&'static str> {
+    let mut pressed = None;
+    for row in [
+        ["1", "2", "3"],
+        ["4", "5", "6"],
+        ["7", "8", "9"],
+        ["⌫", "0", "OK"],
+    ] {
+        ui.horizontal(|ui| {
+            for digit in row {
+                if ui
+                    .add_sized(
+                        [76.0, 38.0],
+                        egui::Button::new(t::mono(
+                            digit,
+                            17.0,
+                            if digit == "OK" {
+                                t::ON_ACCENT
+                            } else {
+                                t::PRIMARY
+                            },
+                        ))
+                        .fill(if digit == "OK" { t::ACCENT } else { t::HOVER })
+                        .corner_radius(8),
+                    )
+                    .clicked()
+                {
+                    pressed = Some(digit);
+                }
+            }
+        });
+    }
+    pressed
+}
+
+pub(crate) fn game_tile(
+    ui: &mut egui::Ui,
+    name: &str,
+    source: Option<&str>,
+    selected: bool,
+    reduced: bool,
+) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 164.0), Sense::click());
+    let r = t::card_hover(
+        ui,
+        response.id,
+        response.hovered() || selected,
+        reduced,
+        rect,
+    );
+    let color = t::member_color(name);
+    let banner = egui::Rect::from_min_size(r.min, vec2(r.width(), 86.0));
+    for step in 0..12 {
+        let stripe = egui::Rect::from_min_max(
+            pos2(
+                banner.left(),
+                banner.top() + step as f32 * banner.height() / 12.0,
+            ),
+            pos2(
+                banner.right(),
+                banner.top() + (step + 1) as f32 * banner.height() / 12.0,
+            ),
+        );
+        ui.painter().rect_filled(
+            stripe,
+            0,
+            t::SURFACE.lerp_to_gamma(color, 0.5 - step as f32 * 0.027),
+        );
+    }
+    if let Some(source) = source {
+        ui.painter().text(
+            pos2(r.left() + 14.0, r.top() + 16.0),
+            Align2::LEFT_TOP,
+            source,
+            egui::FontId::monospace(12.0),
+            t::PRIMARY,
+        );
+    }
+    ui.painter().text(
+        pos2(r.left() + 14.0, r.top() + 105.0),
+        Align2::LEFT_TOP,
+        name,
+        t::title_font(17.0),
+        t::PRIMARY,
+    );
+    ui.painter().text(
+        pos2(r.left() + 14.0, r.top() + 135.0),
+        Align2::LEFT_TOP,
+        "Bibliothèque joueur",
+        egui::FontId::proportional(12.0),
+        t::FAINT,
+    );
+    if selected {
+        ui.painter()
+            .rect_stroke(r, 14, Stroke::new(1.0_f32, t::ACCENT), StrokeKind::Inside);
+    }
+    response.clicked()
+}
+
+pub(crate) fn inspector_value(ui: &mut egui::Ui, label: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(t::text(label, 13.0, t::SECONDARY));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(t::mono(value, 13.0, t::PRIMARY));
+        });
+    });
+    ui.separator();
+}
+
+pub(crate) fn wide_button(ui: &mut egui::Ui, label: &str, primary: bool) -> bool {
+    let color = if primary { t::ON_ACCENT } else { t::PRIMARY };
+    let width = ui.available_width();
+    ui.add_sized(
+        [width, 42.0],
+        egui::Button::new(t::text(label, 15.0, color))
+            .fill(if primary { t::ACCENT } else { t::SURFACE })
+            .corner_radius(8),
+    )
+    .clicked()
+}
+
 fn dots(ui: &mut egui::Ui, code: &str, count: usize, error: bool) {
     ui.horizontal(|ui| {
         for i in 0..count {
@@ -226,119 +473,478 @@ fn dots(ui: &mut egui::Ui, code: &str, count: usize, error: bool) {
         }
     });
 }
-/// Panneau « radar » animé de la recherche : ondes concentriques ambrées, balayage doux
-/// et balise verte pulsante dès qu'un PC Kinseat est détecté.
-fn radar(ui: &mut egui::Ui, col: f32, found: bool) {
-    ui.ctx().request_repaint_after(Duration::from_millis(33));
-    let time = ui.ctx().input(|i| i.time) as f32;
-    fixed_card(ui, col, |ui| {
-        ui.set_width(col - 50.0);
-        let (r, _) = ui.allocate_exact_size(vec2(col - 50.0, 300.0), Sense::hover());
-        let p = ui.painter();
-        let c = r.center();
-        for radius in [52.0, 92.0, 132.0] {
-            p.circle_stroke(c, radius, Stroke::new(1.0_f32, t::BORDER));
-        }
-        // Deux ondes radar qui s'étendent en boucle.
-        let wave_color = if found { t::OK } else { t::ACCENT };
-        for phase_offset in [0.0_f32, 0.5_f32] {
-            let phase = (time * 0.42 + phase_offset).fract();
-            let radius = 36.0 + phase * 100.0;
-            let alpha = (1.0 - phase).powf(1.6) * 0.55;
-            p.circle_stroke(
-                c,
-                radius,
-                Stroke::new(2.0_f32, wave_color.gamma_multiply(alpha)),
+pub(crate) struct RadarHost<'a> {
+    pub name: &'a str,
+    pub address: &'a str,
+    pub latency_ms: Option<u32>,
+}
+
+pub(crate) struct RadarOutcome {
+    pub clicked_host: Option<usize>,
+    pub open_manual: bool,
+}
+
+pub(crate) struct HostListOutcome {
+    pub selected: Option<usize>,
+    pub request_idx: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StepState {
+    Done,
+    Active,
+    Pending,
+    Error,
+}
+
+pub(crate) struct StepItem<'a> {
+    pub title: &'a str,
+    pub detail: &'a str,
+    pub state: StepState,
+}
+
+pub(crate) fn pill_badge(ui: &mut egui::Ui, label: &str, fill: Color32, color: Color32) {
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(egui::CornerRadius::same(99))
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.label(RichText::new(label).size(11.5).color(color).strong());
+        });
+}
+
+pub(crate) fn status_pill(
+    ui: &mut egui::Ui,
+    label: &str,
+    dot: Color32,
+    fill: Color32,
+    text_color: Color32,
+) {
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(egui::CornerRadius::same(99))
+        .inner_margin(egui::Margin::symmetric(9, 3))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let (r, _) = ui.allocate_exact_size(vec2(7.0, 7.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 3.5, dot);
+                ui.label(RichText::new(label).size(11.5).color(text_color).strong());
+            });
+        });
+}
+
+pub(crate) fn panel_card(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(t::PANEL)
+        .stroke(Stroke::new(1.0_f32, t::BORDER))
+        .corner_radius(egui::CornerRadius::same(14))
+        .inner_margin(20)
+        .show(ui, |ui| {
+            ui.vertical(f);
+        });
+}
+
+/// Carte radar de découverte réseau local (démonstration et mode réel).
+pub(crate) fn radar_panel(
+    ui: &mut egui::Ui,
+    hosts: &[RadarHost<'_>],
+    selected: Option<usize>,
+    reduced: bool,
+) -> RadarOutcome {
+    let mut outcome = RadarOutcome {
+        clicked_host: None,
+        open_manual: false,
+    };
+    panel_card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(t::mono("01 / DÉCOUVERTE RÉSEAU LOCAL", 11.5, t::ACCENT));
+        space(ui, 12.0);
+        let avail_w = ui.available_width().max(240.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(avail_w, 290.0), Sense::hover());
+        let center = rect.center();
+        let max_r = (rect.width().min(rect.height()) * 0.44).clamp(72.0, 126.0);
+        let now = ui.ctx().input(|i| i.time);
+        let angle = if reduced || !hosts.is_empty() {
+            -0.65_f32
+        } else {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+            ((now / 3.6) * std::f64::consts::TAU) as f32
+        };
+        {
+            let p = ui.painter();
+            let cross =
+                Color32::from_rgba_unmultiplied(t::BORDER.r(), t::BORDER.g(), t::BORDER.b(), 90);
+            p.line_segment(
+                [center - vec2(max_r, 0.0), center + vec2(max_r, 0.0)],
+                Stroke::new(1.0_f32, cross),
+            );
+            p.line_segment(
+                [center - vec2(0.0, max_r), center + vec2(0.0, max_r)],
+                Stroke::new(1.0_f32, cross),
+            );
+            for scale in [0.36_f32, 0.68, 1.0] {
+                p.circle_stroke(center, max_r * scale, Stroke::new(1.0_f32, t::BORDER));
+            }
+            let sweep_span = 0.95_f32;
+            let slices: usize = 24;
+            let mut mesh = egui::epaint::Mesh::default();
+            let tip_color =
+                Color32::from_rgba_unmultiplied(t::ACCENT.r(), t::ACCENT.g(), t::ACCENT.b(), 14);
+            for i in 0..slices {
+                let f0 = i as f32 / slices as f32;
+                let f1 = (i + 1) as f32 / slices as f32;
+                let a0 = angle - sweep_span * (1.0 - f0);
+                let a1 = angle - sweep_span * (1.0 - f1);
+                let p0 = center + vec2(max_r * a0.cos(), max_r * a0.sin());
+                let p1 = center + vec2(max_r * a1.cos(), max_r * a1.sin());
+                let alpha0 = (f0 * f0 * 68.0) as u8;
+                let alpha1 = (f1 * f1 * 68.0) as u8;
+                let c0 = Color32::from_rgba_unmultiplied(
+                    t::ACCENT.r(),
+                    t::ACCENT.g(),
+                    t::ACCENT.b(),
+                    alpha0,
+                );
+                let c1 = Color32::from_rgba_unmultiplied(
+                    t::ACCENT.r(),
+                    t::ACCENT.g(),
+                    t::ACCENT.b(),
+                    alpha1,
+                );
+                let base = mesh.vertices.len() as u32;
+                mesh.colored_vertex(center, tip_color);
+                mesh.colored_vertex(p0, c0);
+                mesh.colored_vertex(p1, c1);
+                mesh.add_triangle(base, base + 1, base + 2);
+            }
+            p.add(egui::Shape::mesh(mesh));
+            let ray_end = center + vec2(max_r * angle.cos(), max_r * angle.sin());
+            p.line_segment([center, ray_end], Stroke::new(1.5_f32, t::ACCENT));
+
+            let center_box = egui::Rect::from_center_size(center, vec2(44.0, 44.0));
+            p.rect_filled(center_box, egui::CornerRadius::same(12), t::SURFACE);
+            p.rect_stroke(
+                center_box,
+                egui::CornerRadius::same(12),
+                Stroke::new(1.5_f32, t::ACCENT),
+                StrokeKind::Inside,
+            );
+            t::icon(
+                p,
+                egui::Rect::from_center_size(center, vec2(22.0, 22.0)),
+                t::Icon::Seats,
+                t::ACCENT,
             );
         }
-        // Aiguille de balayage subtile.
-        let angle = time * 1.1;
-        let tip = c + vec2(angle.cos() * 130.0, angle.sin() * 130.0);
-        p.line_segment(
-            [c, tip],
-            Stroke::new(1.5_f32, wave_color.gamma_multiply(0.35)),
-        );
-        // Écran PC central.
-        let screen = egui::Rect::from_center_size(c, vec2(74.0, 52.0));
-        p.rect_filled(screen, 7, t::CANVAS);
-        p.rect_stroke(
-            screen,
-            7,
-            Stroke::new(2.5_f32, t::ACCENT),
-            StrokeKind::Inside,
-        );
-        p.line_segment(
-            [pos2(c.x - 20.0, c.y + 33.0), pos2(c.x + 20.0, c.y + 33.0)],
-            Stroke::new(2.5_f32, t::ACCENT),
-        );
-        if found {
-            let beacon = c + vec2(88.0, -24.0);
-            let halo = 8.0 + ((time * 3.0).sin() * 0.5 + 0.5) * 7.0;
-            p.circle_filled(beacon, halo, t::OK.gamma_multiply(0.22));
-            p.circle_filled(beacon, 5.5, t::OK);
+        for (idx, host) in hosts.iter().enumerate() {
+            let host_angle = -0.45_f32 + (idx as f32) * 2.15_f32;
+            let host_r = max_r * if idx % 2 == 0 { 0.62 } else { 0.84 };
+            let dot_pos = center + vec2(host_r * host_angle.cos(), host_r * host_angle.sin());
+            let is_sel = selected == Some(idx);
+            let hit = egui::Rect::from_center_size(dot_pos, vec2(28.0, 28.0));
+            let resp = ui
+                .interact(hit, ui.id().with(("radar_host", idx)), Sense::click())
+                .on_hover_text(format!("{} ({})", host.name, host.address))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.clicked() {
+                outcome.clicked_host = Some(idx);
+            }
+            let p = ui.painter();
+            if is_sel {
+                if reduced {
+                    let ring_col = Color32::from_rgba_unmultiplied(
+                        t::ACCENT.r(),
+                        t::ACCENT.g(),
+                        t::ACCENT.b(),
+                        110,
+                    );
+                    p.circle_stroke(dot_pos, 13.0, Stroke::new(1.5_f32, ring_col));
+                } else {
+                    let phase = ((now * 0.65) % 1.0) as f32;
+                    let ring_r = 6.0 + phase * 18.0;
+                    let ring_a = ((1.0 - phase) * 180.0).clamp(0.0, 255.0) as u8;
+                    let ring_col = Color32::from_rgba_unmultiplied(
+                        t::ACCENT.r(),
+                        t::ACCENT.g(),
+                        t::ACCENT.b(),
+                        ring_a,
+                    );
+                    p.circle_stroke(dot_pos, ring_r, Stroke::new(1.5_f32, ring_col));
+                }
+            }
+            let dot_r = if is_sel || resp.hovered() { 6.5 } else { 5.0 };
+            if is_sel {
+                p.circle_filled(dot_pos, dot_r + 3.0, t::ACCENT_SOFT);
+                p.circle_stroke(dot_pos, dot_r + 3.0, Stroke::new(1.5_f32, t::ACCENT));
+            }
+            p.circle_filled(dot_pos, dot_r, t::OK);
+            p.text(
+                dot_pos + vec2(0.0, 16.0),
+                Align2::CENTER_TOP,
+                host.name,
+                egui::FontId::proportional(11.0),
+                if is_sel { t::PRIMARY } else { t::SECONDARY },
+            );
         }
-    });
-}
-/// En-tête commun : emblème Kinseat, logo, mention facultative, bouton Paramètres/Retour.
-fn header(ctx: &egui::Context, settings_open: bool, tag: Option<&str>) -> bool {
-    let mut clicked = false;
-    egui::TopBottomPanel::top("header")
-        .exact_height(64.0)
-        .frame(
-            egui::Frame::new()
-                .fill(t::RAIL)
-                .stroke(Stroke::new(1.0_f32, t::BORDER)),
-        )
-        .show(ctx, |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.add_space(32.0);
-                let (mark, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-                t::draw_brand_mark(ui.painter(), mark.min + vec2(0.0, 1.0), 1.0);
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Kinseat")
-                        .size(20.0)
-                        .color(t::PRIMARY)
-                        .family(t::title_family()),
-                );
-                ui.label(RichText::new("Client").size(12.0).color(t::ACCENT));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(32.0);
-                    clicked = ui
-                        .add_sized(
-                            [116.0, 36.0],
-                            egui::Button::new(if settings_open {
-                                "Retour"
-                            } else {
-                                "Paramètres"
-                            })
-                            .fill(t::HOVER)
-                            .corner_radius(8),
+        space(ui, 12.0);
+        let count_label = match hosts.len() {
+            0 => "0 PC détecté".to_owned(),
+            1 => "1 PC détecté".to_owned(),
+            n => format!("{n} PC détectés"),
+        };
+        ui.horizontal(|ui| {
+            ui.label(t::mono(count_label, 12.5, t::SECONDARY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Saisir une adresse IP")
+                                .size(12.5)
+                                .color(t::ACCENT),
                         )
-                        .clicked();
-                    if let Some(tag) = tag {
-                        text(ui, tag, 12.0, t::FAINT);
-                    }
+                        .frame(false),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    outcome.open_manual = true;
+                }
+            });
+        });
+    });
+    outcome
+}
+
+/// Colonne droite du Split-Stage Découverte : liste des PC + carte Inspecteur CTA.
+pub(crate) fn host_list_panel(
+    ui: &mut egui::Ui,
+    hosts: &[RadarHost<'_>],
+    selected: Option<usize>,
+    reduced: bool,
+) -> HostListOutcome {
+    let mut outcome = HostListOutcome {
+        selected: None,
+        request_idx: None,
+    };
+    section(ui, "PC disponibles");
+    space(ui, 12.0);
+    if hosts.is_empty() {
+        panel_card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                if !reduced {
+                    ui.add(egui::Spinner::new().size(18.0).color(t::ACCENT));
+                    ui.add_space(6.0);
+                }
+                section(ui, "Recherche en cours…");
+            });
+            space(ui, 6.0);
+            text(
+                ui,
+                "Recherche des PC Kinseat sur le réseau local.",
+                14.0,
+                t::SECONDARY,
+            );
+            space(ui, 6.0);
+            text(
+                ui,
+                "Le PC hôte doit être allumé, avec Kinseat Hôte démarré.",
+                13.0,
+                t::FAINT,
+            );
+        });
+        return outcome;
+    }
+    let active_idx = selected.filter(|&i| i < hosts.len()).unwrap_or(0);
+    for (idx, host) in hosts.iter().enumerate() {
+        let is_sel = idx == active_idx;
+        let (fill, stroke) = if is_sel {
+            (t::SURFACE, Stroke::new(1.5_f32, t::ACCENT))
+        } else {
+            (t::PANEL, Stroke::new(1.0_f32, t::BORDER))
+        };
+        let inner = egui::Frame::new()
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(egui::CornerRadius::same(14))
+            .inner_margin(16)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(host.name)
+                                .size(16.0)
+                                .color(t::PRIMARY)
+                                .strong(),
+                        );
+                        let meta = match host.latency_ms {
+                            Some(ms) => format!("{}  ·  {} ms", host.address, ms),
+                            None => host.address.to_owned(),
+                        };
+                        ui.label(t::mono(meta, 12.5, t::SECONDARY));
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let dot = t::pulse(ui.ctx(), "Connecting", reduced, t::OK);
+                        status_pill(ui, "En ligne", dot, t::OK_SOFT, t::OK);
+                    });
                 });
             });
+        let resp = ui
+            .interact(
+                inner.response.rect,
+                ui.id().with(("host_card", idx)),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if resp.clicked() {
+            outcome.selected = Some(idx);
+        }
+        space(ui, 10.0);
+    }
+    let sel_host = &hosts[active_idx];
+    space(ui, 4.0);
+    t::inspector_slide(ui, sel_host.address, reduced, |ui| {
+        panel_card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(t::mono("PC SÉLECTIONNÉ", 11.0, t::FAINT));
+            space(ui, 6.0);
+            ui.label(
+                RichText::new(sel_host.name)
+                    .size(18.0)
+                    .color(t::PRIMARY)
+                    .strong(),
+            );
+            let meta = match sel_host.latency_ms {
+                Some(ms) => format!("{}  ·  {} ms  ·  Réseau local", sel_host.address, ms),
+                None => format!("{}  ·  Réseau local", sel_host.address),
+            };
+            ui.label(t::mono(meta, 12.5, t::SECONDARY));
+            space(ui, 8.0);
+            text(ui, "Accepte les demandes d'accès", 13.5, t::OK);
+            space(ui, 16.0);
+            let cta = format!("Demander l'accès à {} →", sel_host.name);
+            if ui
+                .add_sized(
+                    [ui.available_width(), 44.0],
+                    egui::Button::new(RichText::new(cta).size(14.5).color(t::ON_ACCENT).strong())
+                        .fill(t::ACCENT)
+                        .corner_radius(egui::CornerRadius::same(10)),
+                )
+                .clicked()
+            {
+                outcome.request_idx = Some(active_idx);
+            }
         });
-    clicked
+    });
+    outcome
 }
-fn footer(ctx: &egui::Context) {
-    egui::TopBottomPanel::bottom("footer")
-        .exact_height(34.0)
-        .frame(egui::Frame::new().fill(t::RAIL))
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_space(32.0);
-                text(
-                    ui,
-                    "Échap : retour    ·    F11 : plein écran    ·    Clavier et souris",
-                    12.0,
-                    t::FAINT,
-                );
+
+/// Stepper vertical 3 étapes pour l'écran Demande d'accès / Appairage.
+pub(crate) fn pairing_stepper(ui: &mut egui::Ui, steps: &[StepItem<'_>; 3], reduced: bool) {
+    for (idx, step) in steps.iter().enumerate() {
+        let (fill, stroke) = match step.state {
+            StepState::Active => (t::SURFACE, Stroke::new(1.0_f32, t::ACCENT_BORDER)),
+            StepState::Error => (t::ERR_SOFT, Stroke::new(1.0_f32, t::ERR)),
+            StepState::Done | StepState::Pending => (t::CANVAS, Stroke::new(1.0_f32, t::BORDER)),
+        };
+        egui::Frame::new()
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(egui::CornerRadius::same(12))
+            .inner_margin(egui::Margin::symmetric(14, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (badge_rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+                    let c = badge_rect.center();
+                    let p = ui.painter();
+                    match step.state {
+                        StepState::Done => {
+                            p.circle_filled(c, 12.0, t::OK_SOFT);
+                            p.circle_stroke(c, 12.0, Stroke::new(1.2_f32, t::OK));
+                            p.text(
+                                c,
+                                Align2::CENTER_CENTER,
+                                "✓",
+                                egui::FontId::proportional(13.0),
+                                t::OK,
+                            );
+                        }
+                        StepState::Active => {
+                            let pulse_col = t::pulse(ui.ctx(), "Connecting", reduced, t::ACCENT);
+                            p.circle_filled(c, 12.0, t::ACCENT_SOFT);
+                            p.circle_stroke(c, 12.0, Stroke::new(1.2_f32, t::ACCENT_BORDER));
+                            p.circle_filled(c, 4.5, pulse_col);
+                        }
+                        StepState::Pending => {
+                            p.circle_filled(c, 12.0, t::SURFACE);
+                            p.circle_stroke(c, 12.0, Stroke::new(1.0_f32, t::BORDER));
+                            p.text(
+                                c,
+                                Align2::CENTER_CENTER,
+                                format!("{}", idx + 1),
+                                egui::FontId::monospace(12.0),
+                                t::FAINT,
+                            );
+                        }
+                        StepState::Error => {
+                            p.circle_filled(c, 12.0, t::ERR_SOFT);
+                            p.circle_stroke(c, 12.0, Stroke::new(1.2_f32, t::ERR));
+                            p.text(
+                                c,
+                                Align2::CENTER_CENTER,
+                                "!",
+                                egui::FontId::proportional(14.0),
+                                t::ERR,
+                            );
+                        }
+                    }
+                    ui.add_space(10.0);
+                    ui.vertical(|ui| {
+                        let title_col = match step.state {
+                            StepState::Active | StepState::Done => t::PRIMARY,
+                            StepState::Pending => t::SECONDARY,
+                            StepState::Error => t::ERR,
+                        };
+                        ui.label(
+                            RichText::new(step.title)
+                                .size(14.5)
+                                .color(title_col)
+                                .strong(),
+                        );
+                        let detail_col = match step.state {
+                            StepState::Active => t::ACCENT,
+                            StepState::Error => t::ERR,
+                            _ => t::SECONDARY,
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(step.detail).size(13.0).color(detail_col),
+                            )
+                            .wrap(),
+                        );
+                    });
+                });
             });
-        });
+        if idx + 1 < steps.len() {
+            let (conn_rect, _) = ui.allocate_exact_size(vec2(56.0, 12.0), Sense::hover());
+            let line_x = conn_rect.left() + 28.0;
+            let line_col = if step.state == StepState::Done {
+                t::OK
+            } else {
+                t::BORDER
+            };
+            ui.painter().line_segment(
+                [
+                    pos2(line_x, conn_rect.top()),
+                    pos2(line_x, conn_rect.bottom()),
+                ],
+                Stroke::new(2.0_f32, line_col),
+            );
+        }
+    }
 }
 fn picker(ui: &mut egui::Ui, caption: &str, value: &mut String, options: &[&str]) {
     ui.horizontal(|ui| {
@@ -418,6 +1024,8 @@ impl Client {
             selected,
             places: Vec::new(),
             manual_entry: false,
+            manual_modal: t::AnimatedModal::new(),
+            selected_host_addr: None,
             address: String::new(),
             join,
             form,
@@ -450,6 +1058,7 @@ impl Client {
             code: String::new(),
             error: false,
             member: 0,
+            game: 0,
             attempts: 3,
             session,
             menu: false,
@@ -501,9 +1110,24 @@ impl Client {
     }
     fn keyboard(&mut self, ctx: &egui::Context) {
         if !self.demo {
-            if ctx.input(|i| i.key_pressed(Key::Escape)) && self.screen == Screen::Settings {
-                self.screen = self.return_to;
+            if self.manual_entry {
+                return;
             }
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                if self.screen == Screen::Settings {
+                    self.screen = self.return_to;
+                } else if self.screen == Screen::Waiting {
+                    self.join.cancel();
+                    self.screen = Screen::Search;
+                }
+            }
+            if ctx.input(|i| i.key_pressed(Key::F11)) {
+                self.fullscreen = !self.fullscreen;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            }
+            return;
+        }
+        if self.manual_entry {
             return;
         }
         let events = ctx.input(|i| i.events.clone());
@@ -533,7 +1157,9 @@ impl Client {
                     pressed: true,
                     ..
                 } => {
-                    if self.menu {
+                    if self.demo && self.screen == Screen::Stream && self.panel.open {
+                        self.panel.close();
+                    } else if self.menu {
                         self.menu = false
                     } else if self.screen == Screen::Settings {
                         self.screen = self.return_to
@@ -552,12 +1178,38 @@ impl Client {
                     ..
                 } if self.screen == Screen::Members => self.member = (self.member + 1) % 3,
                 egui::Event::Key {
+                    key: Key::ArrowLeft | Key::ArrowUp,
+                    pressed: true,
+                    ..
+                } if self.screen == Screen::Home => self.game = self.game.saturating_sub(1),
+                egui::Event::Key {
+                    key: Key::ArrowRight | Key::ArrowDown,
+                    pressed: true,
+                    ..
+                } if self.screen == Screen::Home => self.game = (self.game + 1).min(1),
+                egui::Event::Key {
                     key: Key::F11,
                     pressed: true,
                     ..
                 } => {
                     self.fullscreen = !self.fullscreen;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+                }
+                egui::Event::Key {
+                    key: Key::K,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if self.screen == Screen::Stream
+                    && modifiers.alt
+                    && !modifiers.ctrl
+                    && !modifiers.shift =>
+                {
+                    if self.stream_started.is_some() {
+                        self.panel.toggle();
+                    } else {
+                        self.menu = !self.menu;
+                    }
                 }
                 egui::Event::Key {
                     key: Key::M,
@@ -575,6 +1227,445 @@ impl Client {
             }
         }
     }
+    pub(crate) fn dock(&mut self, ctx: &egui::Context) {
+        struct DockItem<'a> {
+            icon: t::Icon,
+            tooltip: &'a str,
+            active: bool,
+            enabled: bool,
+        }
+        fn dock_button(ui: &mut egui::Ui, item: DockItem<'_>) -> bool {
+            let sense = if item.enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let (rect, mut resp) = ui.allocate_exact_size(vec2(40.0, 40.0), sense);
+            if item.enabled {
+                resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            }
+            let resp = resp.on_hover_text(item.tooltip);
+            let p = ui.painter();
+            let radius = egui::CornerRadius::same(12);
+            if item.active {
+                p.rect_filled(rect, radius, t::ACCENT_SOFT);
+                p.rect_stroke(
+                    rect,
+                    radius,
+                    Stroke::new(1.0_f32, t::ACCENT_BORDER),
+                    StrokeKind::Inside,
+                );
+            } else if item.enabled && resp.hovered() {
+                p.rect_filled(rect, radius, t::SURFACE);
+            }
+            let icon_rect = egui::Rect::from_center_size(rect.center(), vec2(20.0, 20.0));
+            let icon_color = if item.active {
+                t::ACCENT
+            } else if !item.enabled {
+                Color32::from_rgba_unmultiplied(t::FAINT.r(), t::FAINT.g(), t::FAINT.b(), 85)
+            } else if resp.hovered() {
+                t::SECONDARY
+            } else {
+                t::FAINT
+            };
+            t::icon(p, icon_rect, item.icon, icon_color);
+            ui.add_space(6.0);
+            item.enabled && resp.clicked()
+        }
+
+        let locked = !self.demo && matches!(self.screen, Screen::Profile | Screen::Lock);
+        let ref_screen = if self.screen == Screen::Settings {
+            self.return_to
+        } else {
+            self.screen
+        };
+
+        let (search_active, search_enabled, search_tip) = if !self.demo && locked {
+            (
+                false,
+                false,
+                "Découverte — terminez d'abord l'ouverture du profil",
+            )
+        } else if !self.demo && (self.playing || self.launching) {
+            (
+                false,
+                false,
+                "Découverte — arrêtez d'abord le flux en cours",
+            )
+        } else {
+            (
+                self.screen == Screen::Search,
+                true,
+                "Découverte réseau local",
+            )
+        };
+
+        let (pair_active, pair_enabled, pair_tip) = if self.demo {
+            let active = matches!(self.screen, Screen::Pair | Screen::Waiting);
+            let ok = self.discovered
+                || matches!(
+                    ref_screen,
+                    Screen::Pair
+                        | Screen::Waiting
+                        | Screen::Members
+                        | Screen::Pin
+                        | Screen::Home
+                        | Screen::Stream
+                );
+            (
+                active,
+                ok,
+                if ok {
+                    "Appairage"
+                } else {
+                    "Appairage — en attente d'un PC détecté"
+                },
+            )
+        } else {
+            let active = self.screen == Screen::Waiting;
+            let ok = !locked && self.join.host.is_some() && self.join.phase.is_some();
+            (
+                active,
+                ok,
+                if ok {
+                    "Appairage en cours"
+                } else {
+                    "Appairage — sélectionnez d'abord un PC"
+                },
+            )
+        };
+
+        let (profile_active, profile_enabled, profile_tip) = if self.demo {
+            let active = matches!(
+                self.screen,
+                Screen::Members | Screen::Pin | Screen::Profile | Screen::Lock
+            );
+            let ok = matches!(
+                ref_screen,
+                Screen::Members | Screen::Pin | Screen::Home | Screen::Stream
+            );
+            (
+                active,
+                ok,
+                if ok {
+                    "Profil joueur"
+                } else {
+                    "Profil joueur — liez d'abord cet appareil"
+                },
+            )
+        } else {
+            let active = matches!(self.screen, Screen::Profile | Screen::Lock);
+            (
+                active,
+                false,
+                if active {
+                    "Profil joueur"
+                } else {
+                    "Profil joueur — géré dans Paramètres"
+                },
+            )
+        };
+
+        let (games_active, games_enabled, games_tip) = if self.demo {
+            let active = self.screen == Screen::Home;
+            let ok = matches!(ref_screen, Screen::Home | Screen::Stream);
+            (
+                active,
+                ok,
+                if ok {
+                    "Mes jeux"
+                } else {
+                    "Mes jeux — ouvrez d'abord un profil joueur"
+                },
+            )
+        } else {
+            let active = self.screen == Screen::Home;
+            let ok = !locked && self.selected.is_some();
+            (
+                active,
+                ok,
+                if ok {
+                    "Mes jeux"
+                } else {
+                    "Mes jeux — associez d'abord un PC"
+                },
+            )
+        };
+
+        let (stream_active, stream_enabled, stream_tip) = if self.demo {
+            let active = self.screen == Screen::Stream;
+            let ok = ref_screen == Screen::Stream
+                || (ref_screen == Screen::Home && self.session != Session::Busy);
+            (
+                active,
+                ok,
+                if ok {
+                    "Flux"
+                } else {
+                    "Flux — ouvrez Mes jeux pour lancer une session"
+                },
+            )
+        } else {
+            let active = self.playing || self.launching;
+            (
+                active,
+                false,
+                if active {
+                    "Flux en cours"
+                } else {
+                    "Flux — lancez un jeu depuis Mes jeux"
+                },
+            )
+        };
+
+        egui::SidePanel::left("client_dock")
+            .exact_width(64.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(t::PANEL).inner_margin(0))
+            .show(ctx, |ui| {
+                let panel_rect = ui.max_rect();
+                ui.painter().line_segment(
+                    [
+                        pos2(panel_rect.right() - 0.5, panel_rect.top()),
+                        pos2(panel_rect.right() - 0.5, panel_rect.bottom()),
+                    ],
+                    Stroke::new(1.0_f32, t::BORDER),
+                );
+                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.add_space(16.0);
+                    let (emblem_rect, emblem_resp) =
+                        ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+                    t::emblem(ui.painter(), emblem_rect);
+                    emblem_resp.on_hover_text("Kinseat Client");
+                    ui.add_space(22.0);
+
+                    if dock_button(
+                        ui,
+                        DockItem {
+                            icon: t::Icon::Radar,
+                            tooltip: search_tip,
+                            active: search_active,
+                            enabled: search_enabled,
+                        },
+                    ) {
+                        if self.demo {
+                            self.navigate(Screen::Search);
+                        } else {
+                            if self.screen == Screen::Waiting {
+                                self.join.cancel();
+                            }
+                            self.screen = Screen::Search;
+                        }
+                    }
+                    if dock_button(
+                        ui,
+                        DockItem {
+                            icon: t::Icon::Pair,
+                            tooltip: pair_tip,
+                            active: pair_active,
+                            enabled: pair_enabled,
+                        },
+                    ) {
+                        if self.demo {
+                            if self.screen != Screen::Waiting {
+                                self.navigate(Screen::Pair);
+                            }
+                        } else {
+                            self.screen = Screen::Waiting;
+                        }
+                    }
+                    if dock_button(
+                        ui,
+                        DockItem {
+                            icon: t::Icon::Profile,
+                            tooltip: profile_tip,
+                            active: profile_active,
+                            enabled: profile_enabled,
+                        },
+                    ) && self.demo
+                    {
+                        self.navigate(Screen::Members);
+                    }
+                    if dock_button(
+                        ui,
+                        DockItem {
+                            icon: t::Icon::Library,
+                            tooltip: games_tip,
+                            active: games_active,
+                            enabled: games_enabled,
+                        },
+                    ) {
+                        if self.demo {
+                            self.navigate(Screen::Home);
+                        } else {
+                            self.screen = Screen::Home;
+                        }
+                    }
+                    if dock_button(
+                        ui,
+                        DockItem {
+                            icon: t::Icon::Stream,
+                            tooltip: stream_tip,
+                            active: stream_active,
+                            enabled: stream_enabled,
+                        },
+                    ) && self.demo
+                        && self.screen != Screen::Stream
+                    {
+                        self.navigate(Screen::Stream);
+                        self.connect_started = Some(Instant::now());
+                    }
+
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                        ui.add_space(14.0);
+                        let dot_color = t::OK;
+                        let (dot_rect, dot_resp) =
+                            ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+                        let halo = Color32::from_rgba_unmultiplied(
+                            dot_color.r(),
+                            dot_color.g(),
+                            dot_color.b(),
+                            46,
+                        );
+                        let p = ui.painter();
+                        p.circle_filled(dot_rect.center(), 8.5, halo);
+                        p.circle_filled(dot_rect.center(), 4.0, dot_color);
+                        dot_resp.on_hover_text(format!(
+                            "Réseau local actif\nKinseat Client v{}",
+                            env!("CARGO_PKG_VERSION")
+                        ));
+                        ui.add_space(6.0);
+
+                        let settings_open = self.screen == Screen::Settings;
+                        if dock_button(
+                            ui,
+                            DockItem {
+                                icon: t::Icon::Settings,
+                                tooltip: if settings_open {
+                                    "Fermer les paramètres (Échap)"
+                                } else if locked {
+                                    "Paramètres — ouvrez d'abord votre profil"
+                                } else {
+                                    "Paramètres"
+                                },
+                                active: settings_open,
+                                enabled: !locked,
+                            },
+                        ) {
+                            if settings_open {
+                                self.screen = self.return_to;
+                            } else {
+                                self.return_to = self.screen;
+                                self.screen = Screen::Settings;
+                            }
+                        }
+                    });
+                });
+            });
+    }
+
+    pub(crate) fn top_bar(&self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("topbar")
+            .exact_height(44.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(t::TITLEBAR).inner_margin(0))
+            .show(ctx, |ui| {
+                let rect = ui.max_rect();
+                ui.painter().line_segment(
+                    [
+                        pos2(rect.left(), rect.bottom() - 0.5),
+                        pos2(rect.right(), rect.bottom() - 0.5),
+                    ],
+                    Stroke::new(1.0_f32, t::BORDER),
+                );
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(20.0);
+                    ui.label(
+                        RichText::new("Kinseat")
+                            .size(16.0)
+                            .color(t::PRIMARY)
+                            .strong(),
+                    );
+                    ui.add_space(6.0);
+                    pill_badge(ui, "Client", t::ACCENT_SOFT, t::ACCENT);
+                    if self.demo {
+                        ui.add_space(4.0);
+                        pill_badge(ui, "Démonstration", t::SURFACE, t::FAINT);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(20.0);
+                        ui.label(t::mono("F11 : plein écran", 11.5, t::FAINT));
+                    });
+                });
+            });
+    }
+
+    pub(crate) fn show_manual_modal(&mut self, ctx: &egui::Context) {
+        if !self.manual_entry {
+            return;
+        }
+        let mut submit = false;
+        let action_state = self.manual_modal.show(
+            ctx,
+            egui::Id::new("manual_ip_modal"),
+            420.0,
+            self.settings.reduced_motion,
+            |ui, close| {
+                ui.label(t::mono("CONNEXION MANUELLE", 11.0, t::ACCENT));
+                space(ui, 6.0);
+                section(ui, "Saisir une adresse IP");
+                space(ui, 4.0);
+                text(
+                    ui,
+                    "Indiquez l'adresse IP ou le nom du PC hôte sur le réseau local (ex. 192.168.1.20).",
+                    13.5,
+                    t::SECONDARY,
+                );
+                space(ui, 14.0);
+                let edit = ui.add_sized(
+                    [ui.available_width(), 38.0],
+                    egui::TextEdit::singleline(&mut self.address)
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text("192.168.1.20"),
+                );
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                space(ui, 16.0);
+                ui.horizontal(|ui| {
+                    let label = if self.join.manual_pending {
+                        "Recherche…"
+                    } else {
+                        "Rechercher ce PC"
+                    };
+                    if (action(ui, label, true) || enter) && !self.join.manual_pending {
+                        submit = true;
+                    }
+                    if action(ui, "Annuler", false) {
+                        *close = true;
+                    }
+                });
+            },
+        );
+        if submit {
+            if self.demo {
+                self.notice = Some("Saisie indisponible en démonstration".into());
+                self.manual_modal.request_close();
+            } else {
+                match discovery::parse_address(&self.address) {
+                    Ok(p) => {
+                        self.join.probe_manual(p.address);
+                        self.manual_modal.request_close();
+                    }
+                    Err(e) => self.notice = Some(e.into()),
+                }
+            }
+        }
+        if action_state == t::ModalAction::Closed {
+            self.manual_entry = false;
+        }
+    }
+
     fn persist(&mut self) {
         if let Err(e) = self.settings.save() {
             self.notice = Some(format!("Paramètres non enregistrés : {e}"));
@@ -618,353 +1709,275 @@ impl Client {
         }
     }
     fn search(&mut self, ui: &mut egui::Ui) {
-        text(ui, "01  /  TROUVER LE PC", 12.0, t::ACCENT);
-        space(ui, 12.0);
-        title(ui, "Votre PC Kinseat");
-        text(
-            ui,
-            "Retrouvez votre salon sur le réseau local.",
-            15.0,
-            t::SECONDARY,
-        );
-        space(ui, 24.0);
-        let col = ((ui.available_width() - 24.0) / 2.0).clamp(300.0, 430.0);
-        ui.horizontal(|ui| {
-            radar(ui, col, self.discovered);
-            ui.add_space(24.0);
-            ui.vertical(|ui| {
-                ui.set_width(col);
-                section(ui, "PC disponibles");
-                space(ui, 16.0);
-                card(ui, |ui| {
-                    ui.set_width(col - 50.0);
-                    if self.discovered {
-                        section(ui, "PC du salon");
-                        text(ui, "192.168.1.20  ·  Réseau local", 14.0, t::SECONDARY);
-                        space(ui, 12.0);
-                        text(ui, "Disponible pour la liaison", 14.0, t::OK);
-                        space(ui, 24.0);
-                        if action(ui, "Choisir ce PC", true) {
-                            self.submit();
-                        }
-                    } else {
-                        section(ui, "Recherche en cours");
-                        text(ui, "Recherche sur le réseau local…", 14.0, t::SECONDARY);
+        let hosts: Vec<RadarHost<'_>> = if self.discovered {
+            vec![RadarHost {
+                name: "PC du salon",
+                address: "192.168.1.20",
+                latency_ms: Some(2),
+            }]
+        } else {
+            Vec::new()
+        };
+        let selected = (!hosts.is_empty()).then_some(0);
+        let stacked = ui.ctx().screen_rect().width() < 900.0 || ui.available_width() < 720.0;
+        let reduced = self.settings.reduced_motion;
+        let mut open_manual = false;
+        let mut request = false;
+        if stacked {
+            let radar_out = radar_panel(ui, &hosts, selected, reduced);
+            if radar_out.open_manual {
+                open_manual = true;
+            }
+            space(ui, 16.0);
+            let list_out = host_list_panel(ui, &hosts, selected, reduced);
+            if list_out.request_idx.is_some() {
+                request = true;
+            }
+        } else {
+            let gap = 20.0;
+            let col = ((ui.available_width() - gap) * 0.5).max(300.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.vertical(|ui| {
+                    ui.set_width(col);
+                    let radar_out = radar_panel(ui, &hosts, selected, reduced);
+                    if radar_out.open_manual {
+                        open_manual = true;
                     }
                 });
-                space(ui, 20.0);
-                if action(ui, "Saisir une adresse", false) {
-                    self.notice = Some("Saisie indisponible en démonstration".into());
-                }
+                ui.add_space(gap);
+                ui.vertical(|ui| {
+                    ui.set_width(col);
+                    let list_out = host_list_panel(ui, &hosts, selected, reduced);
+                    if list_out.request_idx.is_some() {
+                        request = true;
+                    }
+                });
             });
-        });
+        }
+        if open_manual {
+            self.manual_entry = true;
+            self.manual_modal.reset();
+        }
+        if request {
+            self.submit();
+        }
     }
     fn pair(&mut self, ui: &mut egui::Ui) {
-        text(ui, "02  /  LIER CET APPAREIL", 12.0, t::ACCENT);
-        space(ui, 12.0);
-        title(ui, "Lier cet appareil");
-        text(
-            ui,
-            "Un code suffit pour retrouver les profils du foyer.",
-            15.0,
-            t::SECONDARY,
-        );
-        space(ui, 20.0);
-        let right = 420.0_f32
-            .min((ui.available_width() - 20.0) * 0.5)
-            .max(400.0);
-        let left = (ui.available_width() - 20.0 - right).clamp(360.0, 500.0);
+        let card_w = ui.available_width().min(600.0);
+        let margin = ((ui.available_width() - card_w) * 0.5).max(0.0);
         ui.horizontal(|ui| {
-            fixed_card(ui, left, |ui| {
-                ui.set_width(left - 50.0);
-                let (r, _) = ui.allocate_exact_size(vec2(left - 50.0, 192.0), Sense::hover());
-                let p = ui.painter();
-                let pc_w = (r.width() - 150.0).clamp(160.0, 240.0);
-                let pc = egui::Rect::from_min_size(r.min + vec2(20.0, 26.0), vec2(pc_w, 132.0));
-                p.rect_filled(pc, 8, t::HOVER);
-                p.rect_stroke(pc, 8, Stroke::new(2.0_f32, t::BORDER), StrokeKind::Inside);
-                p.text(
-                    pc.center(),
-                    Align2::CENTER_CENTER,
-                    "4 8 2 7 3 1",
-                    egui::FontId::proportional(24.0),
-                    t::ACCENT,
-                );
-                p.line_segment(
-                    [
-                        pc.center_bottom() + vec2(0.0, 2.0),
-                        pc.center_bottom() + vec2(0.0, 18.0),
-                    ],
-                    Stroke::new(2.0_f32, t::SECONDARY),
-                );
-                let phone =
-                    egui::Rect::from_min_size(pc.right_top() + vec2(40.0, 39.0), vec2(70.0, 100.0));
-                p.rect_stroke(
-                    phone,
-                    8,
-                    Stroke::new(3.0_f32, t::ACCENT),
-                    StrokeKind::Inside,
-                );
-                p.line_segment(
-                    [
-                        pc.right_center() + vec2(4.0, 0.0),
-                        phone.left_center() - vec2(4.0, 0.0),
-                    ],
-                    Stroke::new(1.0_f32, t::ACCENT),
-                );
-                section(ui, "En trois étapes");
-                for (i, s) in [
-                    "Sur le PC hôte, ouvrez Appareils.",
-                    "Lisez le code affiché à l'écran.",
-                    "Saisissez-le ici pour lier ce client.",
-                ]
-                .iter()
-                .enumerate()
-                {
+            ui.add_space(margin);
+            ui.vertical(|ui| {
+                ui.set_width(card_w);
+                panel_card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(t::mono("02 / DEMANDE D'ACCÈS", 11.5, t::ACCENT));
                     space(ui, 8.0);
-                    text(ui, format!("0{}   {s}", i + 1), 15.0, t::SECONDARY);
-                }
-            });
-            ui.add_space(20.0);
-            fixed_card(ui, right, |ui| {
-                ui.set_width(right - 50.0);
-                section(ui, "Code de liaison");
-                space(ui, 12.0);
-                dots(ui, &self.code, 6, self.error);
-                space(ui, 8.0);
-                text(
-                    ui,
-                    if self.error {
-                        "Code incorrect. Vérifiez le PC."
-                    } else {
-                        "6 chiffres affichés sur le PC du salon"
-                    },
-                    13.0,
-                    if self.error { t::ERR } else { t::SECONDARY },
-                );
-                space(ui, 18.0);
-                self.pad(ui);
-                space(ui, 8.0);
-                text(ui, "Démo : 482731", 12.0, t::FAINT);
+                    title(ui, "Lier cet appareil");
+                    ui.label(t::mono("PC du salon  ·  192.168.1.20", 12.5, t::SECONDARY));
+                    space(ui, 18.0);
+                    let steps = [
+                        StepItem {
+                            title: "Connexion au PC",
+                            detail: "Canal chiffré établi",
+                            state: StepState::Done,
+                        },
+                        StepItem {
+                            title: "Validation sur le PC hôte",
+                            detail: "Saisissez le code à 6 chiffres affiché sur le PC hôte",
+                            state: StepState::Active,
+                        },
+                        StepItem {
+                            title: "Appairage sécurisé",
+                            detail: "Certificat unique",
+                            state: StepState::Pending,
+                        },
+                    ];
+                    pairing_stepper(ui, &steps, self.settings.reduced_motion);
+                    space(ui, 18.0);
+                    egui::Frame::new()
+                        .fill(t::SURFACE)
+                        .stroke(Stroke::new(1.0_f32, t::BORDER))
+                        .corner_radius(egui::CornerRadius::same(12))
+                        .inner_margin(16)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.vertical_centered(|ui| {
+                                section(ui, "Code de liaison");
+                                space(ui, 10.0);
+                                dots(ui, &self.code, 6, self.error);
+                                space(ui, 8.0);
+                                text(
+                                    ui,
+                                    if self.error {
+                                        "Code incorrect. Vérifiez le PC."
+                                    } else {
+                                        "6 chiffres affichés sur le PC du salon"
+                                    },
+                                    13.0,
+                                    if self.error { t::ERR } else { t::SECONDARY },
+                                );
+                                space(ui, 12.0);
+                                self.pad(ui);
+                                space(ui, 6.0);
+                                ui.label(t::mono("Démo : 482731", 12.0, t::FAINT));
+                            });
+                        });
+                    space(ui, 18.0);
+                    if action(ui, "← Annuler (Échap)", false) {
+                        self.navigate(self.screen.previous());
+                    }
+                });
             });
         });
     }
     fn members(&mut self, ui: &mut egui::Ui) {
-        text(ui, "03  /  CHOISIR UN JOUEUR", 12.0, t::ACCENT);
-        space(ui, 12.0);
-        title(ui, "Qui joue ?");
-        text(
-            ui,
-            "Choisissez votre profil pour retrouver votre place.",
-            15.0,
-            t::SECONDARY,
-        );
-        space(ui, 30.0);
-        let gap = ui.spacing().item_spacing.x;
-        let card_w = ((ui.available_width() - gap * (MEMBERS.len() as f32 - 1.0))
-            / MEMBERS.len() as f32)
-            .clamp(200.0, 280.0);
-        ui.horizontal(|ui| {
-            for (i, name) in MEMBERS.iter().enumerate() {
-                let (r, response) = ui.allocate_exact_size(vec2(card_w, 300.0), Sense::click());
-                if response.clicked() {
-                    self.member = i;
-                    self.attempts = 3;
-                    self.navigate(Screen::Pin);
-                }
-                let p = ui.painter();
-                p.rect_filled(
-                    r,
-                    10,
-                    if i == self.member {
-                        t::HOVER
-                    } else {
-                        t::SURFACE
-                    },
-                );
-                if i == self.member {
-                    p.rect_stroke(r, 10, Stroke::new(2.0_f32, t::ACCENT), StrokeKind::Inside);
-                }
-                let c = r.center() + vec2(0.0, -50.0);
-                t::draw_avatar(p, c, 58.0, t::MEMBERS[i]);
-                p.text(
-                    r.center() + vec2(0.0, 53.0),
-                    Align2::CENTER_CENTER,
-                    *name,
-                    egui::FontId::proportional(23.0),
-                    t::PRIMARY,
-                );
-                p.text(
-                    r.center() + vec2(0.0, 95.0),
-                    Align2::CENTER_CENTER,
-                    if i == self.member {
-                        "Sélectionné"
-                    } else {
-                        "Choisir"
-                    },
-                    egui::FontId::proportional(14.0),
-                    if i == self.member {
-                        t::ACCENT
-                    } else {
-                        t::SECONDARY
-                    },
-                );
-                ui.add_space(16.0);
-            }
-        });
-        space(ui, 26.0);
-        text(ui, "Profils gérés par le PC hôte", 14.0, t::FAINT);
+        self.demo_profiles(ui, false);
     }
     fn pin(&mut self, ui: &mut egui::Ui) {
-        text(ui, "04  /  IDENTITÉ", 12.0, t::ACCENT);
-        space(ui, 12.0);
-        title(ui, "Votre espace personnel");
-        space(ui, 18.0);
-        ui.horizontal(|ui| {
-            ui.add_space((ui.available_width() - 460.0).max(0.0) / 2.0);
-            card(ui, |ui| {
-                ui.set_width(410.0);
-                ui.vertical_centered(|ui| {
-                    avatar(ui, self.member, 96.0);
+        self.demo_profiles(ui, true);
+    }
+    fn demo_profiles(&mut self, ui: &mut egui::Ui, pin: bool) {
+        let reduced = self.settings.reduced_motion;
+        let mut chosen = None;
+        let member = self.member;
+        let code = self.code.clone();
+        let error = self.error;
+        let attempts = self.attempts;
+        let mut key_pressed = None;
+        let mut open = false;
+        let mut back = false;
+        split_stage(
+            ui,
+            0.5,
+            |ui| {
+                text(ui, "03 / PROFIL JOUEUR", 12.0, t::ACCENT);
+                title(ui, "Qui joue ?");
+                text(ui, "Choisissez votre place.", 14.0, t::SECONDARY);
+                space(ui, 16.0);
+                for (i, name) in MEMBERS.iter().enumerate() {
+                    if profile_row(ui, name, "Résolution — · dernier jeu —", member == i, true)
+                    {
+                        chosen = Some(i);
+                    }
                     space(ui, 8.0);
-                    section(ui, MEMBERS[self.member]);
-                    text(ui, "Saisissez votre code PIN", 14.0, t::SECONDARY);
+                }
+            },
+            |ui| {
+                t::inspector_slide(ui, member, reduced, |ui| {
+                    section(ui, &format!("Connexion · {}", MEMBERS[member]));
                     space(ui, 16.0);
-                    dots(ui, &self.code, 6, self.error);
-                    space(ui, 8.0);
-                    text(
-                        ui,
-                        if self.error {
-                            "Code incorrect. Réessayez."
-                        } else {
-                            "4 à 6 chiffres"
-                        },
-                        13.0,
-                        if self.error { t::ERR } else { t::SECONDARY },
-                    );
-                    space(ui, 10.0);
-                    self.pad(ui);
-                    space(ui, 8.0);
-                    text(
-                        ui,
-                        format!("{} essais restants  ·  Démo : 1234", self.attempts),
-                        13.0,
-                        t::SECONDARY,
-                    );
-                    space(ui, 8.0);
-                    if ui.link("Changer de joueur").clicked() {
-                        self.navigate(Screen::Members);
+                    if pin {
+                        text(ui, "Saisissez votre code PIN", 14.0, t::SECONDARY);
+                        pin_boxes(ui, &code, code.len().clamp(4, 6), error);
+                        if error {
+                            text(ui, "Code incorrect. Réessayez.", 13.0, t::ERR);
+                        }
+                        key_pressed = numeric_pad(ui);
+                        text(
+                            ui,
+                            format!("{attempts} essais restants · Démo : 1234"),
+                            12.0,
+                            t::FAINT,
+                        );
+                        back = ui.link("Changer de joueur").clicked();
+                    } else {
+                        let color = t::pulse(ui.ctx(), "Connecting", reduced, t::OK);
+                        text(ui, "● Session prête", 18.0, color);
+                        text(
+                            ui,
+                            "Sauvegardes et manettes isolées pour chaque joueur.",
+                            14.0,
+                            t::SECONDARY,
+                        );
+                        space(ui, 24.0);
+                        open = wide_button(
+                            ui,
+                            &format!("Ouvrir l'espace de {} →", MEMBERS[member]),
+                            true,
+                        );
                     }
                 });
-            });
-        });
+            },
+        );
+        if let Some(i) = chosen {
+            self.member = i;
+            self.attempts = 3;
+            self.navigate(Screen::Pin);
+        } else if back {
+            self.navigate(Screen::Members);
+        } else if open {
+            self.submit();
+        } else if let Some(key) = key_pressed {
+            match key {
+                "⌫" => {
+                    self.code.pop();
+                }
+                "OK" => self.submit(),
+                _ => self.digit(key.chars().next().unwrap_or_default()),
+            }
+        }
     }
     fn home(&mut self, ui: &mut egui::Ui) {
-        text(ui, "05  /  VOTRE ESPACE", 12.0, t::ACCENT);
-        space(ui, 12.0);
-        ui.horizontal(|ui| {
-            avatar(ui, self.member, 56.0);
-            ui.vertical(|ui| {
-                title(ui, &format!("Bonjour {}", MEMBERS[self.member]));
-                text(ui, "PC du salon  ·  connecté", 14.0, t::SECONDARY);
-            });
-        });
-        space(ui, 18.0);
-        card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let left = (ui.available_width() - 170.0).clamp(220.0, 590.0);
-                ui.vertical(|ui| {
-                    ui.set_width(left);
-                    section(ui, "Votre session");
-                    space(ui, 8.0);
-                    let (status, color) = match self.session {
-                        Session::Available => ("Disponible pour jouer", t::OK),
-                        Session::Paused => ("En pause · reprendre", t::ACCENT),
-                        Session::Busy => ("PC occupé · aucune place libre", t::ERR),
-                    };
-                    text(ui, status, 20.0, color);
-                    space(ui, 18.0);
-                    if self.session != Session::Busy
-                        && action(
-                            ui,
-                            if self.session == Session::Paused {
-                                "Reprendre"
-                            } else {
-                                "Jouer"
-                            },
-                            true,
-                        )
-                    {
-                        self.submit();
+        const GAMES: [&str; 2] = ["Rocket League", "Minecraft"];
+        let selected = self.game;
+        let name = GAMES[selected];
+        let reduced = self.settings.reduced_motion;
+        let quality = format!("{} · {} i/s", self.settings.resolution, self.settings.fps);
+        let suggestion = recommended_quality(self.device.screen, &self.settings.codec);
+        let mut chosen = None;
+        let mut launch = false;
+        let mut settings = false;
+        split_stage(
+            ui,
+            0.58,
+            |ui| {
+                text(ui, "04 / BIBLIOTHÈQUE JOUEUR", 12.0, t::ACCENT);
+                section(
+                    ui,
+                    &format!("ESPACE DE {}", MEMBERS[self.member].to_uppercase()),
+                );
+                text(ui, "Jeux de démonstration", 13.0, t::FAINT);
+                space(ui, 16.0);
+                ui.columns(2, |columns| {
+                    for (i, game) in GAMES.iter().enumerate() {
+                        if game_tile(&mut columns[i], game, None, selected == i, reduced) {
+                            chosen = Some(i);
+                        }
                     }
                 });
-                let (r, _) = ui.allocate_exact_size(vec2(145.0, 140.0), Sense::hover());
-                let p = ui.painter();
-                p.circle_stroke(r.center(), 53.0, Stroke::new(9.0_f32, t::HOVER));
-                p.circle_stroke(r.center(), 53.0, Stroke::new(5.0_f32, t::ACCENT));
-                p.text(
-                    r.center() - vec2(0.0, 8.0),
-                    Align2::CENTER_CENTER,
-                    "1 h 45",
-                    egui::FontId::proportional(26.0),
-                    t::PRIMARY,
-                );
-                p.text(
-                    r.center() + vec2(0.0, 20.0),
-                    Align2::CENTER_CENTER,
-                    "restant aujourd’hui",
-                    egui::FontId::proportional(11.0),
-                    t::SECONDARY,
-                );
-            });
-        });
-        space(ui, 16.0);
-        let half = ((ui.available_width() - 16.0) / 2.0).clamp(300.0, 520.0);
-        ui.horizontal(|ui| {
-            fixed_card(ui, half, |ui| {
-                ui.set_width(half - 50.0);
-                section(ui, "Écran & réseau");
-                space(ui, 12.0);
-                text(ui, self.device.screen_label(), 14.0, t::PRIMARY);
-                let decoder = match self.settings.codec.as_str() {
-                    "AV1" => Decoder::Av1,
-                    "HEVC" => Decoder::Hevc,
-                    "H.264" => Decoder::H264,
-                    _ => Decoder::Unknown,
-                };
-                let profile = recommend(self.device.screen, None, None, decoder);
-                text(
-                    ui,
-                    format!(
-                        "Conseillé : {} × {} · {} ips",
-                        profile.width, profile.height, profile.fps
-                    ),
-                    14.0,
-                    t::OK,
-                );
-                text(
-                    ui,
-                    "Qualité estimée · aucun test réalisé",
-                    13.0,
-                    t::SECONDARY,
-                );
-                space(ui, 16.0);
-                if action(ui, "Tester ma connexion", false) {
-                    self.notice = Some("Test simulé : aucune mesure réelle disponible".into());
-                }
-            });
-            ui.add_space(16.0);
-            fixed_card(ui, half, |ui| {
-                ui.set_width(half - 50.0);
-                section(ui, "Dernière activité");
-                space(ui, 12.0);
-                text(ui, "Rocket League   ·   Hier", 16.0, t::PRIMARY);
-                text(ui, "Minecraft   ·   Cette semaine", 16.0, t::SECONDARY);
-                space(ui, 16.0);
-                text(ui, "Historique de démonstration", 12.0, t::FAINT);
-            });
-        });
+            },
+            |ui| {
+                t::inspector_slide(ui, selected, reduced, |ui| {
+                    section(ui, "Inspecteur de lancement");
+                    space(ui, 12.0);
+                    ui.label(t::title(name, 23.0));
+                    ui.separator();
+                    inspector_value(ui, "Sauvegardes", "—");
+                    inspector_value(ui, "Contrôleur", "—");
+                    inspector_value(ui, "Qualité flux", &quality);
+                    text(ui, &suggestion, 12.0, t::OK);
+                    space(ui, 20.0);
+                    if self.session == Session::Busy {
+                        text(ui, "PC occupé · aucune place libre", 14.0, t::ERR);
+                    } else {
+                        launch = wide_button(ui, &format!("▶ Lancer {name}"), true);
+                    }
+                    settings = wide_button(ui, "Régler qualité & audio", false);
+                });
+            },
+        );
+        if let Some(i) = chosen {
+            self.game = i;
+        }
+        if launch {
+            self.submit();
+        }
+        if settings {
+            self.return_to = Screen::Home;
+            self.navigate(Screen::Settings);
+        }
     }
     fn stream(&mut self, ui: &mut egui::Ui) {
         card(ui, |ui| {
@@ -1126,6 +2139,12 @@ impl Client {
                                     &mut self.settings.codec,
                                     &["Automatique", "H.264", "HEVC", "AV1"],
                                 );
+                                text(
+                                    ui,
+                                    recommended_quality(self.device.screen, &self.settings.codec),
+                                    12.0,
+                                    t::OK,
+                                );
                                 picker(
                                     ui,
                                     "Décodeur",
@@ -1152,6 +2171,11 @@ impl Client {
                                     ui,
                                     "Garder l’écran allumé pendant le jeu",
                                     &mut self.settings.keep_awake,
+                                );
+                                toggle(
+                                    ui,
+                                    "Réduire les animations",
+                                    &mut self.settings.reduced_motion,
                                 );
                             }
                             2 => {
@@ -1345,22 +2369,17 @@ impl eframe::App for Client {
         if self.frames < 2 {
             self.device = Device::detect(ctx);
         }
-        if self.screen == Screen::Search
-            && !self.discovered
-            && self.started.elapsed() > Duration::from_secs(2)
-        {
-            self.discovered = true;
-        }
-        ctx.request_repaint_after(Duration::from_millis(100));
-        if header(ctx, self.screen == Screen::Settings, Some("Démonstration")) {
-            if self.screen == Screen::Settings {
-                self.screen = self.return_to
+        if self.screen == Screen::Search && !self.discovered {
+            if self.started.elapsed() > Duration::from_secs(2) {
+                self.discovered = true;
             } else {
-                self.return_to = self.screen;
-                self.screen = Screen::Settings;
+                ctx.request_repaint_after(Duration::from_millis(100));
             }
         }
-        footer(ctx);
+        self.dock(ctx);
+        self.top_bar(ctx);
+        let screen = self.screen;
+        let reduced = self.settings.reduced_motion;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(t::CANVAS))
             .show(ctx, |ui| {
@@ -1374,34 +2393,37 @@ impl eframe::App for Client {
                         egui::scroll_area::ScrollSource::NONE
                     })
                     .show(ui, |ui| {
-                        let width = (ui.available_width() - 80.0).clamp(640.0, 1040.0);
+                        let width = (ui.available_width() - 64.0).clamp(560.0, 1120.0);
                         let margin = (ui.available_width() - width).max(0.0) / 2.0;
-                        ui.add_space(30.0);
+                        ui.add_space(24.0);
                         ui.horizontal(|ui| {
                             ui.add_space(margin);
                             ui.vertical(|ui| {
                                 ui.set_width(width);
-                                match self.screen {
-                                    Screen::Search => self.search(ui),
-                                    Screen::Pair => self.pair(ui),
-                                    Screen::Members => self.members(ui),
-                                    Screen::Pin => self.pin(ui),
-                                    Screen::Home => self.home(ui),
-                                    Screen::Stream => self.stream(ui),
-                                    Screen::Settings => self.settings_ui(ui),
-                                    Screen::Profile => self.profile_ui(ui),
-                                    Screen::Waiting => self.waiting_ui(ui),
-                                    Screen::Lock => self.lock_ui(ui),
-                                }
-                                if let Some(notice) = &self.notice {
-                                    space(ui, 10.0);
-                                    text(ui, notice, 13.0, t::ACCENT);
-                                }
+                                t::page_transition(ui, screen, reduced, |ui| {
+                                    match self.screen {
+                                        Screen::Search => self.search(ui),
+                                        Screen::Pair => self.pair(ui),
+                                        Screen::Members => self.members(ui),
+                                        Screen::Pin => self.pin(ui),
+                                        Screen::Home => self.home(ui),
+                                        Screen::Stream => self.stream(ui),
+                                        Screen::Settings => self.settings_ui(ui),
+                                        Screen::Profile => self.profile_ui(ui),
+                                        Screen::Waiting => self.waiting_ui(ui),
+                                        Screen::Lock => self.lock_ui(ui),
+                                    }
+                                    if let Some(notice) = &self.notice {
+                                        space(ui, 10.0);
+                                        text(ui, notice, 13.0, t::ACCENT);
+                                    }
+                                });
                             });
                         });
                         ui.add_space(24.0);
                     });
             });
+        self.show_manual_modal(ctx);
         self.update_panel(ctx);
         self.capture(ctx);
     }

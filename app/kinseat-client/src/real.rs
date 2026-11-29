@@ -2,9 +2,11 @@ use crate::{
     action, card,
     discovery::{self, Place},
     engine::{self, Engine, Event},
-    fixed_card, footer, header,
+    game_tile, host_list_panel, inspector_value,
     join::{HostInfo, JoinParams, Phase},
-    picker, profile, radar, section, space, text, theme as t, title, toggle, Client, Screen,
+    numeric_pad, pairing_stepper, panel_card, picker, pin_boxes, profile, profile_row, radar_panel,
+    section, space, split_stage, text, theme as t, title, toggle, wide_button, Client, RadarHost,
+    Screen, StepItem, StepState,
 };
 
 /// Champ de saisie d'un écran de profil (étiquette, aide, masque pour les codes).
@@ -168,16 +170,10 @@ impl Client {
     pub fn real_update(&mut self, ctx: &egui::Context) {
         self.poll();
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        let locked = matches!(self.screen, Screen::Profile | Screen::Lock);
-        if header(ctx, self.screen == Screen::Settings, None) && !locked {
-            if self.screen == Screen::Settings {
-                self.screen = self.return_to;
-            } else {
-                self.return_to = self.screen;
-                self.screen = Screen::Settings;
-            }
-        }
-        footer(ctx);
+        self.dock(ctx);
+        self.top_bar(ctx);
+        let screen = self.screen;
+        let reduced = self.settings.reduced_motion;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(t::CANVAS))
             .show(ctx, |ui| {
@@ -185,138 +181,101 @@ impl Client {
                     .id_salt("page")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let width = (ui.available_width() - 80.0).clamp(640.0, 1040.0);
+                        let width = (ui.available_width() - 64.0).clamp(560.0, 1120.0);
                         let margin = (ui.available_width() - width).max(0.0) / 2.0;
-                        ui.add_space(30.0);
+                        ui.add_space(24.0);
                         ui.horizontal(|ui| {
                             ui.add_space(margin);
                             ui.vertical(|ui| {
                                 ui.set_width(width);
-                                match self.screen {
-                                    Screen::Search => self.real_search(ui),
-                                    Screen::Waiting => self.waiting_ui(ui),
-                                    Screen::Home => self.real_home(ui),
-                                    Screen::Settings => self.real_settings(ui),
-                                    Screen::Profile => self.profile_ui(ui),
-                                    Screen::Lock => self.lock_ui(ui),
-                                    _ => self.screen = Screen::Search,
-                                }
-                                if let Some(notice) = &self.notice {
-                                    if !(self.screen == Screen::Search
-                                        && notice == MOONLIGHT_MISSING)
-                                    {
+                                t::page_transition(ui, screen, reduced, |ui| {
+                                    match self.screen {
+                                        Screen::Search => self.real_search(ui),
+                                        Screen::Waiting => self.waiting_ui(ui),
+                                        Screen::Home => self.real_home(ui),
+                                        Screen::Settings => self.real_settings(ui),
+                                        Screen::Profile => self.profile_ui(ui),
+                                        Screen::Lock => self.lock_ui(ui),
+                                        _ => self.screen = Screen::Search,
+                                    }
+                                    if let Some(notice) = &self.notice {
                                         space(ui, 10.0);
                                         text(ui, notice, 13.0, t::ACCENT);
                                     }
-                                }
+                                });
                             });
                         });
                         ui.add_space(24.0);
                     });
             });
+        self.show_manual_modal(ctx);
     }
     fn real_search(&mut self, ui: &mut egui::Ui) {
-        text(ui, "01  /  TROUVER LE PC", 12.0, t::ACCENT);
-        space(ui, 12.0);
-        title(ui, "Votre PC Kinseat");
-        text(
-            ui,
-            format!(
-                "Salut {} ! Choisis un PC et demande l'accès : il devra l'accepter.",
-                self.settings.pseudo
-            ),
-            15.0,
-            t::SECONDARY,
-        );
-        space(ui, 16.0);
-        if self.notice.as_deref() == Some(MOONLIGHT_MISSING) {
-            feedback(ui, &Some((false, MOONLIGHT_MISSING.to_string())));
-        }
-        space(ui, 8.0);
-        let col = ((ui.available_width() - 24.0) / 2.0).clamp(300.0, 430.0);
-        ui.horizontal_top(|ui| {
-            radar(ui, col, !self.join.hosts.is_empty());
-            ui.add_space(24.0);
-            ui.vertical(|ui| {
-                ui.set_width(col);
-                section(ui, "PC disponibles");
-                space(ui, 16.0);
-                if self.join.hosts.is_empty() {
-                    card(ui, |ui| {
-                        ui.set_width(col - 50.0);
-                        section(ui, "Recherche en cours…");
-                        text(
-                            ui,
-                            "Recherche des PC Kinseat sur le réseau local.",
-                            14.0,
-                            t::SECONDARY,
-                        );
-                        space(ui, 8.0);
-                        text(
-                            ui,
-                            "Le PC hôte doit être allumé, avec Kinseat Hôte démarré.",
-                            13.0,
-                            t::FAINT,
-                        );
-                    });
-                }
-                for host in self.join.hosts.clone() {
-                    card(ui, |ui| {
-                        ui.set_width(col - 50.0);
-                        section(ui, &host.name);
-                        text(
-                            ui,
-                            format!("{}  ·  Réseau local", host.address),
-                            14.0,
-                            t::SECONDARY,
-                        );
-                        space(ui, 12.0);
-                        text(ui, "Accepte les demandes d'accès", 14.0, t::OK);
-                        space(ui, 20.0);
-                        if action(ui, "Demander l'accès", true) {
-                            self.request_access(host.clone());
-                        }
-                    });
-                    space(ui, 12.0);
-                }
-                space(ui, 8.0);
-                if !self.manual_entry {
-                    if action(ui, "Saisir une adresse", false) {
-                        self.manual_entry = true;
+        let hosts: Vec<RadarHost<'_>> = self
+            .join
+            .hosts
+            .iter()
+            .map(|h| RadarHost {
+                name: &h.name,
+                address: &h.address,
+                latency_ms: None,
+            })
+            .collect();
+        let selected = if hosts.is_empty() {
+            None
+        } else {
+            self.selected_host_addr
+                .as_deref()
+                .and_then(|addr| hosts.iter().position(|h| h.address == addr))
+                .or(Some(0))
+        };
+        let stacked = ui.ctx().screen_rect().width() < 900.0 || ui.available_width() < 720.0;
+        let reduced = self.settings.reduced_motion;
+        let mut clicked_host = None;
+        let mut open_manual = false;
+        let mut request_idx = None;
+        if stacked {
+            let radar_out = radar_panel(ui, &hosts, selected, reduced);
+            clicked_host = radar_out.clicked_host;
+            open_manual = radar_out.open_manual;
+            space(ui, 16.0);
+            let list_out = host_list_panel(ui, &hosts, selected, reduced);
+            if let Some(idx) = list_out.selected {
+                clicked_host = Some(idx);
+            }
+            request_idx = list_out.request_idx;
+        } else {
+            let gap = 20.0;
+            let col = ((ui.available_width() - gap) * 0.5).max(300.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.vertical(|ui| {
+                    ui.set_width(col);
+                    let radar_out = radar_panel(ui, &hosts, selected, reduced);
+                    clicked_host = radar_out.clicked_host;
+                    open_manual = radar_out.open_manual;
+                });
+                ui.add_space(gap);
+                ui.vertical(|ui| {
+                    ui.set_width(col);
+                    let list_out = host_list_panel(ui, &hosts, selected, reduced);
+                    if let Some(idx) = list_out.selected {
+                        clicked_host = Some(idx);
                     }
-                } else {
-                    card(ui, |ui| {
-                        ui.set_width(col - 50.0);
-                        section(ui, "Adresse du PC");
-                        text(ui, "Ex. 192.168.1.20", 13.0, t::SECONDARY);
-                        space(ui, 10.0);
-                        let edit = ui.add_sized(
-                            [col - 50.0, 36.0],
-                            egui::TextEdit::singleline(&mut self.address)
-                                .hint_text("Adresse IP ou nom du PC"),
-                        );
-                        let enter = entered(ui, &edit);
-                        space(ui, 12.0);
-                        ui.horizontal(|ui| {
-                            let label = if self.join.manual_pending {
-                                "Recherche…"
-                            } else {
-                                "Rechercher ce PC"
-                            };
-                            if (action(ui, label, true) || enter) && !self.join.manual_pending {
-                                match discovery::parse_address(&self.address) {
-                                    Ok(p) => self.join.probe_manual(p.address),
-                                    Err(e) => self.notice = Some(e.into()),
-                                }
-                            }
-                            if action(ui, "Annuler", false) {
-                                self.manual_entry = false;
-                            }
-                        });
-                    });
-                }
+                    request_idx = list_out.request_idx;
+                });
             });
-        });
+        }
+        if let Some(host) = clicked_host.and_then(|idx| self.join.hosts.get(idx)) {
+            self.selected_host_addr = Some(host.address.clone());
+        }
+        if open_manual {
+            self.manual_entry = true;
+            self.manual_modal.reset();
+        }
+        if let Some(host) = request_idx.and_then(|idx| self.join.hosts.get(idx).cloned()) {
+            self.request_access(host);
+        }
     }
     /// Attente de l'accord de l'Hôte, puis appairage (écran réel et démonstration).
     pub fn waiting_ui(&mut self, ui: &mut egui::Ui) {
@@ -324,164 +283,96 @@ impl Client {
             self.screen = Screen::Search;
             return;
         };
-        text(ui, "02  /  DEMANDE D'ACCÈS", 12.0, t::ACCENT);
-        space(ui, 12.0);
-        let (heading, detail, color) = match &phase {
-            Phase::Sending | Phase::Waiting => (
-                format!("Demande envoyée à {}", host.name),
-                "En attente de son accord. Quelqu'un doit cliquer sur Accepter sur le PC hôte."
-                    .to_owned(),
-                t::SECONDARY,
-            ),
-            Phase::Pairing => (
-                format!("Demande acceptée par {}", host.name),
-                "Accord reçu : association de cet appareil en cours…".to_owned(),
-                t::OK,
-            ),
-            Phase::Ready(_) => (
-                "Prêt à jouer".to_owned(),
-                "Association terminée.".to_owned(),
-                t::OK,
-            ),
-            Phase::Refused => (
-                "Demande refusée".to_owned(),
-                format!("{} a refusé la demande.", host.name),
-                t::ERR,
-            ),
-            Phase::Expired => (
-                "Demande expirée".to_owned(),
-                "La demande a expiré.".to_owned(),
-                t::ERR,
-            ),
-            Phase::Failed(message) => ("Demande interrompue".to_owned(), message.clone(), t::ERR),
-            Phase::Cancelled => {
-                self.screen = Screen::Search;
-                return;
-            }
+        if matches!(phase, Phase::Cancelled) {
+            self.screen = Screen::Search;
+            return;
+        }
+        let heading = match &phase {
+            Phase::Sending | Phase::Waiting => format!("Demande envoyée à {}", host.name),
+            Phase::Pairing => format!("Demande acceptée par {}", host.name),
+            Phase::Ready(_) => "Prêt à jouer".to_owned(),
+            Phase::Refused => "Demande refusée".to_owned(),
+            Phase::Expired => "Demande expirée".to_owned(),
+            Phase::Failed(_) => "Demande interrompue".to_owned(),
+            Phase::Cancelled => return,
         };
-        title(ui, &heading);
-        space(ui, 24.0);
-        let card_w = 580.0_f32.min(ui.available_width());
-        let left_pad = ((ui.available_width() - card_w) / 2.0).max(0.0);
+        let (s1_state, s1_detail) = match &phase {
+            Phase::Sending => (StepState::Active, "Envoi de la demande…"),
+            _ => (StepState::Done, "Canal chiffré établi"),
+        };
+        let (s2_state, s2_detail) = match &phase {
+            Phase::Sending => (
+                StepState::Pending,
+                "En attente de validation sur le PC hôte",
+            ),
+            Phase::Waiting => (
+                StepState::Active,
+                "Quelqu'un doit cliquer sur Accepter sur le PC hôte.\nEn attente de validation…",
+            ),
+            Phase::Pairing | Phase::Ready(_) => (StepState::Done, "Accord reçu par le PC hôte"),
+            Phase::Refused => (StepState::Error, "Le PC hôte a refusé la demande."),
+            Phase::Expired => (StepState::Error, "La demande a expiré."),
+            Phase::Failed(_) => (StepState::Done, "Accord reçu"),
+            Phase::Cancelled => return,
+        };
+        let (s3_state, s3_detail): (StepState, &str) = match &phase {
+            Phase::Pairing => (StepState::Active, "Échange du certificat unique en cours…"),
+            Phase::Ready(_) => (StepState::Done, "Certificat unique enregistré"),
+            Phase::Failed(msg) => (StepState::Error, msg.as_str()),
+            _ => (StepState::Pending, "Certificat unique"),
+        };
+        let steps = [
+            StepItem {
+                title: "Connexion au PC",
+                detail: s1_detail,
+                state: s1_state,
+            },
+            StepItem {
+                title: "Validation sur le PC hôte",
+                detail: s2_detail,
+                state: s2_state,
+            },
+            StepItem {
+                title: "Appairage sécurisé",
+                detail: s3_detail,
+                state: s3_state,
+            },
+        ];
+        let card_w = ui.available_width().min(580.0);
+        let margin = ((ui.available_width() - card_w) * 0.5).max(0.0);
         ui.horizontal(|ui| {
-            ui.add_space(left_pad);
-            fixed_card(ui, card_w, |ui| {
-                ui.set_width((card_w - 50.0).max(240.0));
-                // Animation visuelle d'appairage (Client <-> PC hôte).
-                if phase.is_active() {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(33));
-                }
-                let time = ui.ctx().input(|i| i.time) as f32;
-                let (anim_rect, _) = ui.allocate_exact_size(
-                    egui::vec2((card_w - 50.0).max(240.0), 108.0),
-                    egui::Sense::hover(),
-                );
-                let p = ui.painter();
-                let cy = anim_rect.center().y;
-                let left_dev = egui::Rect::from_center_size(
-                    egui::pos2(anim_rect.center().x - 110.0, cy),
-                    egui::vec2(54.0, 38.0),
-                );
-                let right_dev = egui::Rect::from_center_size(
-                    egui::pos2(anim_rect.center().x + 110.0, cy),
-                    egui::vec2(64.0, 44.0),
-                );
-                let sig_color = match &phase {
-                    Phase::Pairing | Phase::Ready(_) => t::OK,
-                    Phase::Sending | Phase::Waiting => t::ACCENT,
-                    _ => t::ERR,
-                };
-                // Piste de liaison entre les deux appareils.
-                let line_start = egui::pos2(left_dev.right() + 10.0, cy);
-                let line_end = egui::pos2(right_dev.left() - 10.0, cy);
-                p.line_segment(
-                    [line_start, line_end],
-                    egui::Stroke::new(2.0_f32, t::BORDER),
-                );
-                if phase.is_active() {
-                    // Trois impulsions lumineuses qui circulent sur la liaison.
-                    for k in 0..3 {
-                        let frac = (time * 0.75 + k as f32 / 3.0).fract();
-                        let x = line_start.x + (line_end.x - line_start.x) * frac;
-                        let glow = (1.0 - (frac - 0.5).abs() * 2.0).clamp(0.15, 1.0);
-                        p.circle_filled(
-                            egui::pos2(x, cy),
-                            6.5,
-                            sig_color.gamma_multiply(glow * 0.25),
-                        );
-                        p.circle_filled(egui::pos2(x, cy), 3.2, sig_color.gamma_multiply(glow));
-                    }
-                    // Halo pulsant autour du PC hôte.
-                    let pulse = (time * 1.4).fract();
-                    p.circle_stroke(
-                        right_dev.center(),
-                        30.0 + pulse * 18.0,
-                        egui::Stroke::new(1.5_f32, sig_color.gamma_multiply((1.0 - pulse) * 0.55)),
-                    );
-                }
-                p.rect_filled(left_dev, 6, t::CANVAS);
-                p.rect_stroke(
-                    left_dev,
-                    6,
-                    egui::Stroke::new(2.0_f32, t::SECONDARY),
-                    egui::StrokeKind::Inside,
-                );
-                p.rect_filled(right_dev, 7, t::CANVAS);
-                p.rect_stroke(
-                    right_dev,
-                    7,
-                    egui::Stroke::new(2.5_f32, sig_color),
-                    egui::StrokeKind::Inside,
-                );
-                p.line_segment(
-                    [
-                        egui::pos2(right_dev.center().x - 16.0, right_dev.bottom() + 6.0),
-                        egui::pos2(right_dev.center().x + 16.0, right_dev.bottom() + 6.0),
-                    ],
-                    egui::Stroke::new(2.0_f32, sig_color),
-                );
-                space(ui, 8.0);
-                ui.vertical_centered(|ui| {
-                    section(
-                        ui,
-                        match &phase {
-                            Phase::Sending => "Envoi de la demande…",
-                            Phase::Waiting => "En attente de l'accord…",
-                            Phase::Pairing => "Association en cours…",
-                            Phase::Ready(_) => "Appareil associé",
-                            _ => "Demande terminée",
-                        },
-                    );
-                    space(ui, 6.0);
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(detail).size(14.0).color(color))
-                            .wrap(),
-                    );
+            ui.add_space(margin);
+            ui.vertical(|ui| {
+                ui.set_width(card_w);
+                panel_card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(t::mono("02 / DEMANDE D'ACCÈS", 11.5, t::ACCENT));
                     space(ui, 8.0);
-                    text(
-                        ui,
-                        format!("PC : {}  ·  {}", host.name, host.address),
+                    title(ui, &heading);
+                    ui.label(t::mono(
+                        format!("{}  ·  {}", host.name, host.address),
                         12.5,
-                        t::FAINT,
-                    );
-                });
-                space(ui, 20.0);
-                ui.horizontal(|ui| {
-                    if phase.is_active() {
-                        if action(ui, "Annuler", false) {
-                            self.join.cancel();
-                            self.screen = Screen::Search;
+                        t::SECONDARY,
+                    ));
+                    space(ui, 18.0);
+                    pairing_stepper(ui, &steps, self.settings.reduced_motion);
+                    space(ui, 20.0);
+                    ui.horizontal(|ui| {
+                        if phase.is_active() {
+                            if action(ui, "← Annuler (Échap)", false) {
+                                self.join.cancel();
+                                self.screen = Screen::Search;
+                            }
+                        } else {
+                            if action(ui, "Réessayer", true) {
+                                self.request_access(host.clone());
+                            }
+                            if action(ui, "← Annuler (Échap)", false) {
+                                self.join.cancel();
+                                self.screen = Screen::Search;
+                            }
                         }
-                    } else {
-                        if action(ui, "Réessayer", true) {
-                            self.request_access(host.clone());
-                        }
-                        if action(ui, "Retour", false) {
-                            self.join.cancel();
-                            self.screen = Screen::Search;
-                        }
-                    }
+                    });
                 });
             });
         });
@@ -499,12 +390,14 @@ impl Client {
         );
         space(ui, 20.0);
         let mut submit = false;
-        let card_w = 460.0_f32.min(ui.available_width());
-        let left_pad = ((ui.available_width() - card_w) / 2.0).max(0.0);
-        ui.horizontal(|ui| {
-            ui.add_space(left_pad);
-            fixed_card(ui, card_w, |ui| {
-                ui.set_width((card_w - 50.0).max(240.0));
+        let mut clicked = false;
+        split_stage(
+            ui,
+            0.5,
+            |ui| {
+                text(ui, "03 / PROFIL JOUEUR", 12.0, t::ACCENT);
+                section(ui, "Créer ton profil");
+                text(ui, "Ton pseudo est montré au PC hôte.", 14.0, t::SECONDARY);
                 field(
                     ui,
                     "Pseudo (obligatoire)",
@@ -513,13 +406,6 @@ impl Client {
                     false,
                     24,
                 );
-                text(
-                    ui,
-                    "Code PIN facultatif : demandé à chaque ouverture de Kinseat.",
-                    13.0,
-                    t::FAINT,
-                );
-                space(ui, 8.0);
                 field(
                     ui,
                     "Code PIN (4 à 8 chiffres)",
@@ -538,12 +424,27 @@ impl Client {
                 );
                 submit = entered(ui, &confirm);
                 feedback(ui, &self.form.message);
-                if action(ui, "Créer mon profil", true) {
-                    submit = true;
-                }
-            });
-        });
-        if submit {
+            },
+            |ui| {
+                section(ui, "Inspecteur de connexion");
+                space(ui, 16.0);
+                text(
+                    ui,
+                    "● Session prête",
+                    18.0,
+                    t::pulse(ui.ctx(), "Connecting", self.settings.reduced_motion, t::OK),
+                );
+                text(
+                    ui,
+                    "Sauvegardes et manettes isolées pour chaque joueur.",
+                    14.0,
+                    t::SECONDARY,
+                );
+                space(ui, 24.0);
+                clicked = wide_button(ui, "Créer mon profil →", true);
+            },
+        );
+        if submit || clicked {
             self.submit_profile();
         }
     }
@@ -586,23 +487,51 @@ impl Client {
         );
         space(ui, 20.0);
         let mut submit = false;
-        let card_w = 460.0_f32.min(ui.available_width());
-        let left_pad = ((ui.available_width() - card_w) / 2.0).max(0.0);
-        ui.horizontal(|ui| {
-            ui.add_space(left_pad);
-            fixed_card(ui, card_w, |ui| {
-                ui.set_width((card_w - 50.0).max(240.0));
+        let mut clicked = false;
+        let mut pad_key = None;
+        let count = self.form.current.len().clamp(4, 8);
+        split_stage(
+            ui,
+            0.5,
+            |ui| {
+                section(ui, "Profil joueur");
+                profile_row(ui, &pseudo, "Résolution — · dernier jeu —", true, true);
+            },
+            |ui| {
+                section(ui, "Inspecteur de connexion");
+                text(
+                    ui,
+                    "Saisis ton code PIN pour ouvrir Kinseat.",
+                    14.0,
+                    t::SECONDARY,
+                );
+                pin_boxes(
+                    ui,
+                    &self.form.current,
+                    count,
+                    self.form.message.as_ref().is_some_and(|(ok, _)| !ok),
+                );
                 let edit = field(ui, "Code PIN", &mut self.form.current, "••••", true, 8);
                 if !edit.has_focus() {
                     edit.request_focus();
                 }
                 submit = entered(ui, &edit);
+                pad_key = numeric_pad(ui);
                 feedback(ui, &self.form.message);
-                if action(ui, "Ouvrir", true) {
-                    submit = true;
+                clicked = wide_button(ui, &format!("Ouvrir l'espace de {pseudo} →"), true);
+            },
+        );
+        if let Some(key) = pad_key {
+            match key {
+                "⌫" => {
+                    self.form.current.pop();
                 }
-            });
-        });
+                "OK" => clicked = true,
+                _ if self.form.current.len() < 8 => self.form.current.push_str(key),
+                _ => {}
+            }
+        }
+        submit |= clicked;
         if submit {
             if self.demo {
                 self.notice = Some("Indisponible en démonstration".into());
@@ -714,72 +643,77 @@ impl Client {
             self.screen = Screen::Search;
             return;
         };
-        text(ui, "03  /  VOTRE PLACE", 12.0, t::ACCENT);
-        space(ui, 12.0);
-        title(ui, "Prêt à jouer");
-        text(
+        let game = self.settings.app_name.clone();
+        let quality = format!("{} · {} i/s", self.settings.resolution, self.settings.fps);
+        let suggestion = crate::recommended_quality(self.device.screen, &self.settings.codec);
+        let reduced = self.settings.reduced_motion;
+        let mut launch = false;
+        let mut settings = false;
+        let mut stop = false;
+        split_stage(
             ui,
-            format!("{}  ·  {}  ·  lié", place.name, place.address),
-            14.0,
-            t::SECONDARY,
-        );
-        space(ui, 18.0);
-        card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            section(ui, "Votre session");
-            space(ui, 8.0);
-            let (status, color) = if self.playing {
-                ("En cours sur votre place", t::OK)
-            } else if self.launching {
-                ("Démarrage de votre place…", t::ACCENT)
-            } else {
-                ("Disponible pour jouer", t::OK)
-            };
-            text(ui, status, 20.0, color);
-            space(ui, 18.0);
-            if self.playing || self.launching {
-                if action(ui, "Arrêter", false) {
-                    if let Some(tx) = self.stop_tx.take() {
-                        let _ = tx.send(());
-                    }
-                }
-            } else if action(ui, "Jouer", true) {
-                self.start_stream();
-            }
-        });
-        space(ui, 16.0);
-        let half = ((ui.available_width() - 16.0) / 2.0).clamp(300.0, 520.0);
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            fixed_card(ui, half, |ui| {
-                ui.set_width(half - 48.0);
-                section(ui, "Écran");
-                space(ui, 12.0);
-                text(ui, self.device.screen_label(), 14.0, t::PRIMARY);
-                text(
+            0.58,
+            |ui| {
+                text(ui, "04 / BIBLIOTHÈQUE JOUEUR", 12.0, t::ACCENT);
+                section(
                     ui,
-                    format!("Application lancée : {}", self.settings.app_name),
-                    14.0,
-                    t::SECONDARY,
+                    &format!("ESPACE DE {}", self.settings.pseudo.to_uppercase()),
                 );
-            });
-            ui.add_space(16.0);
-            fixed_card(ui, half, |ui| {
-                ui.set_width(half - 48.0);
-                section(ui, "Moteur de jeu à distance");
-                space(ui, 12.0);
-                match self.engine() {
-                    Some(_) => text(ui, "Moonlight prêt", 14.0, t::OK),
-                    None => text(ui, "Moonlight introuvable : voir Paramètres", 14.0, t::ERR),
-                }
                 text(
                     ui,
-                    "Temps de jeu et historique : bientôt fournis par le PC hôte.",
+                    format!("{} · {}", place.name, place.address),
                     13.0,
                     t::FAINT,
                 );
-            });
-        });
+                space(ui, 16.0);
+                if game.is_empty() {
+                    text(
+                        ui,
+                        "Aucun jeu configuré : voir Paramètres.",
+                        14.0,
+                        t::SECONDARY,
+                    );
+                } else {
+                    ui.columns(2, |cols| {
+                        game_tile(&mut cols[0], &game, None, true, reduced);
+                    });
+                }
+            },
+            |ui| {
+                t::inspector_slide(ui, &game, reduced, |ui| {
+                    section(ui, "Inspecteur de lancement");
+                    space(ui, 12.0);
+                    ui.label(t::title(
+                        if game.is_empty() { "Aucun jeu" } else { &game },
+                        23.0,
+                    ));
+                    ui.separator();
+                    inspector_value(ui, "Sauvegardes", "—");
+                    inspector_value(ui, "Contrôleur", "—");
+                    inspector_value(ui, "Qualité flux", &quality);
+                    text(ui, &suggestion, 12.0, t::OK);
+                    space(ui, 20.0);
+                    if self.playing || self.launching {
+                        stop = wide_button(ui, "Arrêter", false);
+                    } else if !game.is_empty() {
+                        launch = wide_button(ui, &format!("▶ Lancer {game}"), true);
+                    }
+                    settings = wide_button(ui, "Régler qualité & audio", false);
+                });
+            },
+        );
+        if stop {
+            if let Some(tx) = self.stop_tx.take() {
+                let _ = tx.send(());
+            }
+        }
+        if launch {
+            self.start_stream();
+        }
+        if settings {
+            self.return_to = Screen::Home;
+            self.screen = Screen::Settings;
+        }
     }
     fn real_settings(&mut self, ui: &mut egui::Ui) {
         text(ui, "PARAMÈTRES", 12.0, t::ACCENT);
@@ -845,6 +779,12 @@ impl Client {
                     &mut self.settings.codec,
                     &["Automatique", "H.264", "HEVC", "AV1"],
                 );
+                text(
+                    ui,
+                    crate::recommended_quality(self.device.screen, &self.settings.codec),
+                    12.0,
+                    t::OK,
+                );
                 picker(
                     ui,
                     "Décodeur",
@@ -880,6 +820,11 @@ impl Client {
                     ui,
                     "Couper le son hors focus",
                     &mut self.settings.mute_focus,
+                );
+                toggle(
+                    ui,
+                    "Réduire les animations",
+                    &mut self.settings.reduced_motion,
                 );
             });
             space(ui, 12.0);

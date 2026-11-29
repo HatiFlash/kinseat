@@ -18,7 +18,7 @@ mod views;
 
 use kinseat_ipc::{DiagnosticLevel, Health, NoticePhase, PreviewFrame, Seat};
 use session::{Command, Event};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
@@ -199,7 +199,7 @@ fn account_create_error(error: &str) -> String {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Page {
     Overview,
     Seats,
@@ -234,6 +234,44 @@ impl Page {
             Self::Settings => "Paramètres",
         }
     }
+    fn icon(self) -> theme::Icon {
+        match self {
+            Self::Overview => theme::Icon::Overview,
+            Self::Seats | Self::Preview | Self::Notice => theme::Icon::Seats,
+            Self::Members => theme::Icon::Members,
+            Self::Devices => theme::Icon::Devices,
+            Self::Library => theme::Icon::Library,
+            Self::Settings => theme::Icon::Settings,
+        }
+    }
+}
+
+pub(crate) const LOAD_HISTORY_CAPACITY: usize = 30;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LoadHistory {
+    pub(crate) cpu: VecDeque<f32>,
+    pub(crate) gpu: VecDeque<f32>,
+    pub(crate) encoder: VecDeque<f32>,
+}
+
+impl LoadHistory {
+    fn push_capped(buf: &mut VecDeque<f32>, value: f32) {
+        if buf.len() >= LOAD_HISTORY_CAPACITY {
+            buf.pop_front();
+        }
+        buf.push_back(value.clamp(0.0, 100.0));
+    }
+
+    pub(crate) fn push_health(&mut self, health: &Health) {
+        if let Some(cpu) = &health.cpu {
+            Self::push_capped(&mut self.cpu, cpu.utilization_percent as f32);
+        }
+        if let Some(gpu) = &health.gpu {
+            Self::push_capped(&mut self.gpu, gpu.utilization_percent as f32);
+            Self::push_capped(&mut self.encoder, gpu.encoder_utilization_percent as f32);
+        }
+    }
 }
 
 struct Fault {
@@ -257,6 +295,10 @@ struct Kinseat {
     preview_texture: Option<egui::TextureHandle>,
     preview_error: Option<String>,
     preview_started: Instant,
+    preview_modal: theme::AnimatedModal,
+    add_seat_modal: theme::AnimatedModal,
+    seat_settings_modal: theme::AnimatedModal,
+    dialog_modals: HashMap<&'static str, theme::AnimatedModal>,
     /// Recette : ouvrir l'aperçu de la première place active puis capturer une image réelle.
     capture_preview: bool,
     schedule: Option<String>,
@@ -342,7 +384,8 @@ struct Kinseat {
     lightening_draft: kinseat_ipc::Lightening,
     desktop_browser: HashMap<String, bool>,
     desktop_browser_draft: bool,
-    page_transition: Instant,
+    pub(crate) selected_seat: Option<String>,
+    pub(crate) load_history: LoadHistory,
 }
 impl Kinseat {
     fn new(
@@ -404,6 +447,17 @@ impl Kinseat {
         } else {
             HashMap::new()
         };
+        let selected_seat = seats.first().map(|seat| seat.id.clone());
+        let load_history = if demo {
+            let (cpu, gpu, encoder) = demo::load_history();
+            LoadHistory {
+                cpu: VecDeque::from(cpu),
+                gpu: VecDeque::from(gpu),
+                encoder: VecDeque::from(encoder),
+            }
+        } else {
+            LoadHistory::default()
+        };
         Self {
             page: if matches!(page, Page::Preview | Page::Notice) {
                 Page::Seats
@@ -433,7 +487,8 @@ impl Kinseat {
             lightening_draft: kinseat_ipc::Lightening::default(),
             desktop_browser: HashMap::new(),
             desktop_browser_draft: false,
-            page_transition: Instant::now(),
+            selected_seat,
+            load_history,
             pending: !demo,
             tx,
             rx,
@@ -450,6 +505,10 @@ impl Kinseat {
             },
             demo_commands: Vec::new(),
             preview,
+            preview_modal: theme::AnimatedModal::new(),
+            add_seat_modal: theme::AnimatedModal::new(),
+            seat_settings_modal: theme::AnimatedModal::new(),
+            dialog_modals: HashMap::new(),
             preview_frame: None,
             preview_texture: None,
             preview_error: None,
@@ -718,6 +777,7 @@ impl Kinseat {
             }
             Command::SeatDelete { seat: id, .. } => {
                 self.seats.retain(|s| s.id != id);
+                self.sync_selected_seat();
                 self.delete_seat = None;
                 self.delete_report = serde_json::from_value(serde_json::json!({"ok":true,"removed":["preset","account"],"failed":[],"accountKept":null})).ok();
                 self.seat_pending = false;
@@ -813,6 +873,7 @@ impl Kinseat {
             }
             Command::AccountDelete(account) => {
                 self.seats.retain(|seat| seat.account_name != account);
+                self.sync_selected_seat();
                 if let Some(accounts) = &mut self.accounts {
                     accounts.retain(|a| a.username != account);
                 }
@@ -828,6 +889,15 @@ impl Kinseat {
     fn refresh(&mut self, _ctx: &egui::Context) {
         self.dispatch(Command::Refresh);
     }
+    fn sync_selected_seat(&mut self) {
+        let still_present = self
+            .selected_seat
+            .as_deref()
+            .is_some_and(|id| self.seats.iter().any(|seat| seat.id == id));
+        if !still_present {
+            self.selected_seat = self.seats.first().map(|seat| seat.id.clone());
+        }
+    }
     fn read_events(&mut self, ctx: &egui::Context) {
         while let Some(event) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             match event {
@@ -840,6 +910,7 @@ impl Kinseat {
                     self.pending = false;
                     match health {
                         Ok(h) => {
+                            self.load_history.push_health(&h);
                             self.health = Some(h);
                             self.fault = None;
                         }
@@ -854,15 +925,21 @@ impl Kinseat {
                     match seats {
                         Ok((s, browser)) => {
                             self.desktop_browser = browser;
-                            if self.page == Page::Devices && !self.demo {
+                            if matches!(self.page, Page::Devices | Page::Overview) && !self.demo {
                                 for seat in &s {
-                                    self.dispatch(Command::ClientsList(seat.id.clone()));
+                                    if self.page == Page::Devices
+                                        || !self.clients.contains_key(&seat.id)
+                                    {
+                                        self.dispatch(Command::ClientsList(seat.id.clone()));
+                                    }
                                 }
                             }
                             self.seats = s;
+                            self.sync_selected_seat();
                         }
                         Err(e) => {
                             self.seats.clear();
+                            self.sync_selected_seat();
                             if self.fault.is_none() {
                                 self.fault = Some(Fault {
                                     kind: errors::classify(&e),
@@ -1278,6 +1355,7 @@ impl Kinseat {
     fn open_preview(&mut self, seat: String) {
         self.stop_preview();
         self.preview = Some(seat.clone());
+        self.preview_modal.reset();
         self.preview_started = Instant::now();
         if !self.demo {
             self.dispatch(Command::PreviewStart(seat));
@@ -1499,120 +1577,123 @@ impl Kinseat {
             self.save_ui_preferences();
         }
     }
+    fn service_status_indicator(&self) -> (egui::Color32, &'static str, &'static str) {
+        if self.fault.is_some() {
+            (theme::ERR, "Service indisponible", "Streaming")
+        } else if self.pending && self.health.is_none() {
+            (theme::WARN, "Connexion…", "Connecting")
+        } else if self.demo {
+            (theme::OK, "Démonstration", "Streaming")
+        } else if let Some(health) = &self.health {
+            if health.health.status.eq_ignore_ascii_case("Error")
+                || health.health.status.eq_ignore_ascii_case("Critical")
+            {
+                (theme::ERR, "Service en alerte", "Streaming")
+            } else if !health.rdp_wrapper_active
+                || health.health.status.eq_ignore_ascii_case("Warning")
+                || !health.health.issues.is_empty()
+            {
+                (theme::WARN, "Service actif · avertissement", "Streaming")
+            } else {
+                (theme::OK, "Service en cours", "Streaming")
+            }
+        } else {
+            (theme::OK, "Service en cours", "Streaming")
+        }
+    }
     fn rail(&mut self, ctx: &egui::Context) {
         egui::SidePanel::left("navigation")
-            .exact_width(220.0)
+            .exact_width(64.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(theme::RAIL).inner_margin(16))
+            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(0))
             .show(ctx, |ui| {
-                ui.add_space(16.0);
-                ui.horizontal(|ui| {
-                    // Marque : deux places côte à côte, dessinées (pas d'emoji).
-                    let (r, _) =
-                        ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-                    let p = ui.painter();
-                    p.rect_filled(
-                        egui::Rect::from_min_size(
-                            r.min + egui::vec2(0.0, 6.0),
-                            egui::vec2(9.0, 14.0),
-                        ),
-                        3.0,
-                        theme::ACCENT,
-                    );
-                    p.rect_filled(
-                        egui::Rect::from_min_size(
-                            r.min + egui::vec2(12.0, 2.0),
-                            egui::vec2(9.0, 18.0),
-                        ),
-                        3.0,
-                        theme::SECONDARY,
-                    );
-                    ui.add_space(4.0);
-                    ui.label(theme::title("Kinseat", 21.0));
+                let panel_rect = ui.max_rect();
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(panel_rect.right() - 0.5, panel_rect.top()),
+                        egui::pos2(panel_rect.right() - 0.5, panel_rect.bottom()),
+                    ],
+                    egui::Stroke::new(1.0_f32, theme::BORDER),
+                );
+                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.add_space(16.0);
+                    let (emblem_rect, emblem_resp) =
+                        ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+                    theme::emblem(ui.painter(), emblem_rect);
+                    emblem_resp.on_hover_text("Kinseat");
+                    ui.add_space(24.0);
+                    for page in [
+                        Page::Overview,
+                        Page::Seats,
+                        Page::Members,
+                        Page::Devices,
+                        Page::Library,
+                        Page::Settings,
+                    ] {
+                        self.nav_item(ui, page);
+                    }
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                        ui.add_space(16.0);
+                        let (status_color, status_label, pulse_key) =
+                            self.service_status_indicator();
+                        let dot_color = if pulse_key == "Connecting" {
+                            theme::pulse(ctx, pulse_key, self.reduced_motion, status_color)
+                        } else {
+                            status_color
+                        };
+                        let (dot_rect, dot_resp) =
+                            ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+                        let halo = egui::Color32::from_rgba_unmultiplied(
+                            dot_color.r(),
+                            dot_color.g(),
+                            dot_color.b(),
+                            46,
+                        );
+                        let p = ui.painter();
+                        p.circle_filled(dot_rect.center(), 9.0, halo);
+                        p.circle_filled(dot_rect.center(), 4.5, dot_color);
+                        let machine = std::env::var("COMPUTERNAME")
+                            .unwrap_or_else(|_| "Machine locale".into());
+                        let tooltip = format!(
+                            "{status_label}\n{machine}\nVersion {}",
+                            env!("CARGO_PKG_VERSION")
+                        );
+                        dot_resp.on_hover_text(tooltip);
+                    });
                 });
-                ui.add_space(32.0);
-                for page in [
-                    Page::Overview,
-                    Page::Seats,
-                    Page::Members,
-                    Page::Devices,
-                    Page::Library,
-                ] {
-                    self.nav_item(ui, page);
-                }
-                let remaining = (ui.available_height() - 130.0).max(24.0);
-                ui.add_space(remaining);
-                self.nav_item(ui, Page::Settings);
-                ui.add_space(8.0);
-                let (line, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 1.0),
-                    egui::Sense::hover(),
-                );
-                ui.painter().rect_filled(line, 0.0, theme::BORDER);
-                ui.add_space(12.0);
-                views::badge(
-                    ui,
-                    if self.demo {
-                        "Démonstration"
-                    } else if self.fault.is_some() {
-                        "Service indisponible"
-                    } else if self.pending && self.health.is_none() {
-                        "Connexion…"
-                    } else {
-                        "Service en cours"
-                    },
-                    if self.fault.is_some() {
-                        theme::FAINT
-                    } else {
-                        theme::OK
-                    },
-                );
-                let machine =
-                    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Machine locale".into());
-                ui.label(theme::text(machine, 12.0, theme::SECONDARY));
-                ui.label(theme::text(
-                    format!("Version {}", env!("CARGO_PKG_VERSION")),
-                    12.0,
-                    theme::FAINT,
-                ));
             });
     }
     fn nav_item(&mut self, ui: &mut egui::Ui, page: Page) {
-        let selected = self.page == page;
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
+        let selected = match page {
+            Page::Seats => matches!(self.page, Page::Seats | Page::Preview | Page::Notice),
+            _ => self.page == page,
+        };
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::click());
+        let response = response.on_hover_text(page.label());
         let p = ui.painter();
-        if selected || response.hovered() {
-            p.rect_filled(rect, 6.0, theme::HOVER);
-        }
+        let radius = egui::CornerRadius::same(12);
         if selected {
-            // Barre ambre de 3 px : la sélection ne repose pas que sur la couleur du fond.
-            p.rect_filled(
-                egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 8.0), egui::vec2(3.0, 20.0)),
-                1.5,
-                theme::ACCENT,
+            p.rect_filled(rect, radius, theme::ACCENT_SOFT);
+            p.rect_stroke(
+                rect,
+                radius,
+                egui::Stroke::new(1.0_f32, theme::ACCENT_BORDER),
+                egui::StrokeKind::Inside,
             );
+        } else if response.hovered() {
+            p.rect_filled(rect, radius, theme::SURFACE);
         }
-        p.text(
-            egui::pos2(rect.left() + 16.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            page.label(),
-            if selected {
-                theme::title_font(14.0)
-            } else {
-                egui::FontId::proportional(14.0)
-            },
-            if selected {
-                theme::PRIMARY
-            } else {
-                theme::SECONDARY
-            },
-        );
+        let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 20.0));
+        let icon_color = if selected {
+            theme::ACCENT
+        } else {
+            theme::FAINT
+        };
+        theme::icon(p, icon_rect, page.icon(), icon_color);
         if response.clicked() {
             if self.page != page {
                 self.stop_preview();
-                self.page_transition = Instant::now();
             }
             self.page = page;
             if page == Page::Settings && !self.demo {
@@ -1624,7 +1705,7 @@ impl Kinseat {
             }
             logging::record("INFO", "Navigation dans l'application");
         }
-        ui.add_space(4.0);
+        ui.add_space(6.0);
     }
     fn show_fault(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if let Some(fault) = &self.fault {
@@ -1716,24 +1797,14 @@ impl Kinseat {
             .map(|s| s.account_name.as_str())
             .unwrap_or("Membre inconnu");
         let screen = ctx.screen_rect().size();
-        let scrim_rect = ctx.screen_rect();
-        egui::Area::new(egui::Id::new("preview-scrim"))
-            .order(egui::Order::Middle)
-            .fixed_pos(scrim_rect.min)
-            .show(ctx, |ui| {
-                let (rect, _) = ui.allocate_exact_size(scrim_rect.size(), egui::Sense::click());
-                ui.painter()
-                    .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(145));
-            });
-        let keys = theme::modal_keys(ctx, egui::Id::new("seat-preview"), true);
-        close |= keys.esc;
-        schedule |= keys.enter;
-        egui::Window::new("Aperçu de session").id(egui::Id::new("seat-preview"))
-            .frame(egui::Frame::window(&ctx.style()).fill(theme::SURFACE))
-            .collapsible(false).resizable(true)
-            .default_size([(screen.x - 80.0).min(740.0), (screen.y - 60.0).min(570.0)])
-            .max_size([screen.x - 40.0, screen.y - 40.0])
-            .show(ctx, |ui| {
+        let modal_state = self.preview_modal.show(
+            ctx,
+            egui::Id::new("seat-preview"),
+            (screen.x - 80.0).clamp(320.0, 740.0),
+            self.reduced_motion,
+            |ui, close_req| {
+                ui.label(theme::title("Aperçu de session", 18.0));
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.label(theme::title(format!("{member} · place {seat}"), 17.0));
                     let (label, color) = if self.demo { ("Image de démonstration".into(), theme::WARN) }
@@ -1759,10 +1830,29 @@ impl Kinseat {
                 ui.label(theme::text(if self.show_indicator == Some(false) { "L’indicateur est masqué chez le joueur. Aucune image n’est enregistrée." } else { "Le joueur voit un badge “Aperçu en cours” pendant l’observation. Aucune image n’est enregistrée." }, 14.0, theme::SECONDARY));
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Arrêter l'aperçu").clicked() { close = true; }
+                    if ui
+                        .add(
+                            egui::Button::new(theme::text(
+                                "Arrêter l'aperçu",
+                                13.0,
+                                theme::SECONDARY,
+                            ))
+                            .fill(theme::SURFACE)
+                            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(8)),
+                        )
+                        .clicked()
+                    {
+                        *close_req = true;
+                    }
                     if ui.add(egui::Button::new(theme::title("Programmer la fin…", 14.0).color(theme::ON_ACCENT)).fill(theme::ACCENT)).clicked() { schedule = true; }
                 });
-            });
+            },
+        );
+        if modal_state == theme::ModalAction::Closed {
+            close = true;
+            self.preview_modal.reset();
+        }
         if close {
             self.stop_preview();
         }
@@ -1778,23 +1868,15 @@ impl Kinseat {
             self.seat_settings = None;
             return;
         };
-        let mut open = true;
         let mut command: Option<(&'static str, serde_json::Value)> = None;
         let busy = self.seat_pending;
         let screen = ctx.screen_rect().size();
-        // Échap ferme ; pas d'action principale unique ici, donc Entrée est ignorée.
-        if theme::modal_keys(ctx, egui::Id::new("seat-settings"), false).esc {
-            open = false;
-        }
-        egui::Window::new(format!("Réglages · {}", seat.display_name.as_deref().unwrap_or(&seat.account_name)))
-            .id(egui::Id::new("seat-settings"))
-            .open(&mut open)
-            .collapsible(false).resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .max_height(screen.y - 60.0)
-            .show(ctx, |ui| {
-                ui.set_width(460.0_f32.min(screen.x - 80.0));
-                egui::ScrollArea::vertical().show(ui, |ui| {
+        let state = self.seat_settings_modal.show(
+            ctx, egui::Id::new("seat-settings"),
+            460.0_f32.min(screen.x - 80.0), self.reduced_motion,
+            |ui, close_req| {
+                ui.label(theme::title(format!("Réglages · {}", seat.display_name.as_deref().unwrap_or(&seat.account_name)), 18.0));
+                egui::ScrollArea::vertical().max_height((screen.y - 150.0).max(100.0)).show(ui, |ui| {
                     ui.label(theme::title("Graphismes", 15.0));
                     let mut graphics = kinseat_ipc::GraphicsChoice::preset(seat.graphics_profile.as_deref().unwrap_or("Balanced"));
                     if graphics.graphics_profile == "Custom" {
@@ -1889,6 +1971,7 @@ impl Kinseat {
                         ui.label(theme::text(message, 13.0, if *ok { theme::OK } else { theme::ERR }));
                     }
                 });
+                if ui.button("Fermer").clicked() { *close_req = true; }
             });
         if let Some((method, params)) = command {
             self.seat_pending = !self.demo;
@@ -1902,8 +1985,9 @@ impl Kinseat {
                 self.dispatch(Command::LighteningReport(id));
             }
         }
-        if !open {
+        if state == theme::ModalAction::Closed {
             self.seat_settings = None;
+            self.seat_settings_modal.reset();
         }
     }
     fn logon_tasks_banner(&mut self, ui: &mut egui::Ui) {
@@ -1977,6 +2061,7 @@ impl Kinseat {
         self.members_error = None;
         self.request_accounts();
         self.add_seat = Some((account.unwrap_or_default(), String::new()));
+        self.add_seat_modal.reset();
         self.graphics_choice = kinseat_ipc::GraphicsChoice::preset(&self.default_profile);
         if !self.demo {
             self.dispatch(Command::GpuBudget);
@@ -1985,23 +2070,16 @@ impl Kinseat {
     fn seat_modals(&mut self, ctx: &egui::Context) {
         if let Some((mut account, mut display)) = self.add_seat.clone() {
             let (mut cancel, mut submit, mut open_member) = (false, false, false);
-            let screen = ctx.screen_rect();
-            egui::Area::new(egui::Id::new("add-seat-scrim"))
-                .order(egui::Order::Middle)
-                .fixed_pos(screen.min)
-                .show(ctx, |ui| {
-                    let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-                    ui.painter()
-                        .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(145));
-                });
-            let keys = theme::modal_keys(ctx, egui::Id::new("Ajouter une place"), true);
-            cancel |= keys.esc;
-            egui::Window::new("Ajouter une place")
-                .collapsible(false).resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .max_width(480.0)
-                .show(ctx, |ui| {
-                    ui.set_width(440.0);
+            let modal_state = self.add_seat_modal.show(
+                ctx,
+                egui::Id::new("add-seat-modal"),
+                440.0_f32.min(ctx.screen_rect().width() - 80.0),
+                self.reduced_motion,
+                |ui, close_req| {
+                    ui.label(theme::title("+ Nouvelle place", 18.0));
+                    ui.add_space(10.0);
+                    ui.label(theme::text("La place ouvre une session Windows dédiée au membre, diffusée vers son appareil.", 14.0, theme::SECONDARY));
+                    ui.add_space(12.0);
                     let free: Vec<String> = self.accounts.as_deref().unwrap_or_default().iter()
                         .filter(|a| a.is_managed && !a.has_seat).map(|a| a.username.clone()).collect();
                     let max_body = (screen.height() - 240.0).max(200.0);
@@ -2084,7 +2162,18 @@ impl Kinseat {
                     ctx.data_mut(|d| d.insert_temp(body_key, measured));
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(!self.seat_pending, egui::Button::new("Annuler")).clicked() { cancel = true; }
+                        if ui
+                            .add_enabled(
+                                !self.seat_pending,
+                                egui::Button::new(theme::text("Annuler", 13.0, theme::SECONDARY))
+                                    .fill(theme::SURFACE)
+                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                                    .corner_radius(egui::CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
+                            *close_req = true;
+                        }
                         let new_member = self.join_after_create.is_some() && self.join_new_member;
                         let ready = if self.join_create_stage == Some(JoinCreateStage::RetrySeat) {
                             !account.is_empty()
@@ -2101,7 +2190,12 @@ impl Kinseat {
                             egui::Button::new(theme::text(label, 14.0, theme::ON_ACCENT)).fill(theme::ACCENT)).clicked()
                             || (keys.enter && can_submit) { submit = true; }
                     });
-                });
+                },
+            );
+            if modal_state == theme::ModalAction::Closed {
+                cancel = true;
+                self.add_seat_modal.reset();
+            }
             if cancel && !self.seat_pending {
                 self.add_seat = None;
                 self.join_after_create = None;
@@ -2162,32 +2256,24 @@ impl Kinseat {
         }
         if self.new_member.is_some() && self.add_seat.is_none() {
             if let Some((mut name, mut mode, mut pw, mut pw2)) = self.new_member.clone() {
-                let (mut cancel, mut submit) = (false, false);
-                let keys = theme::modal_keys(ctx, egui::Id::new("Ajouter un membre"), true);
-                cancel |= keys.esc;
-                egui::Window::new("Ajouter un membre")
-                .collapsible(false).resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .max_width(480.0)
-                .show(ctx, |ui| {
-                    ui.set_width(440.0);
+                let mut submit = false;
+                let state = self.show_dialog(ctx, "add-member", "Ajouter un membre", 440.0, |this, ui, close_req| {
                     ui.label(theme::text("Kinseat crée un compte Windows local standard (sans droits d’administration). Choisissez comment le joueur ouvrira sa session.", 14.0, theme::SECONDARY));
                     ui.add_space(12.0);
                     ui.label("Nom du compte (lettres, chiffres, tiret)");
                     ui.add(egui::TextEdit::singleline(&mut name).desired_width(330.0).char_limit(20));
                     let previous_mode = mode;
                     member_credentials(ui, &mut mode, &mut pw, &mut pw2);
-                    if mode != previous_mode { self.members_error = None; }
-                    if let Some(error) = &self.members_error { ui.add_space(6.0); ui.label(theme::text(error, 13.0, theme::ERR)); }
+                    if mode != previous_mode { this.members_error = None; }
+                    if let Some(error) = &this.members_error { ui.add_space(6.0); ui.label(theme::text(error, 13.0, theme::ERR)); }
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Annuler").clicked() { cancel = true; }
-                        if ui.add_enabled(!self.seat_pending,
-                            egui::Button::new(theme::text("Créer le membre", 14.0, theme::ON_ACCENT)).fill(theme::ACCENT)).clicked()
-                            || (keys.enter && !self.seat_pending) { submit = true; }
+                        if ui.button("Annuler").clicked() { *close_req = true; }
+                        if ui.add_enabled(!this.seat_pending,
+                            egui::Button::new(theme::text("Créer le membre", 14.0, theme::ON_ACCENT)).fill(theme::ACCENT)).clicked() { submit = true; }
                     });
                 });
-                if cancel {
+                if state == theme::ModalAction::Closed {
                     self.new_member = None;
                     self.members_error = None;
                 } else if submit {
@@ -2223,30 +2309,24 @@ impl Kinseat {
             }
         }
         if let Some(id) = self.delete_seat.clone() {
-            let (mut cancel, mut confirm) = (false, false);
+            let mut confirm = false;
             let who = self
                 .seats
                 .iter()
                 .find(|s| s.id == id)
                 .map(|s| s.account_name.clone())
                 .unwrap_or_default();
-            // Destructif : Échap annule, Entrée ignorée.
-            cancel |= theme::modal_keys(ctx, egui::Id::new("Supprimer cette place ?"), false).esc;
-            egui::Window::new("Supprimer cette place ?")
-                .collapsible(false).resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .max_width(480.0)
-                .show(ctx, |ui| {
-                    ui.set_width(440.0);
+            let state = self.show_dialog(ctx, "delete-seat", "Supprimer cette place ?", 440.0, |this, ui, close_req| {
                     ui.label(theme::text(format!("La session Windows de {who} sera fermée : les données non sauvegardées seront perdues."), 14.0, theme::ERR));
-                    ui.checkbox(&mut self.purge_account, "Supprimer aussi le compte Windows de ce joueur et ses fichiers");
-                    if self.seat_pending { ui.spinner(); }
+                    ui.checkbox(&mut this.purge_account, "Supprimer aussi le compte Windows de ce joueur et ses fichiers");
+                    if this.seat_pending { ui.spinner(); }
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Annuler").clicked() { cancel = true; }
-                        if ui.add_enabled(!self.seat_pending, egui::Button::new(theme::text("Supprimer la place", 14.0, theme::ON_ACCENT)).fill(theme::ERR)).clicked() { confirm = true; }
+                        if ui.button("Annuler").clicked() { *close_req = true; }
+                        if ui.add_enabled(!this.seat_pending, egui::Button::new(theme::text("Supprimer la place", 14.0, theme::ERR)).fill(theme::ERR_SOFT)).clicked() { confirm = true; }
                     });
                 });
+            let cancel = state == theme::ModalAction::Closed;
             if cancel {
                 self.delete_seat = None;
             }
@@ -2258,16 +2338,14 @@ impl Kinseat {
                 });
             }
         }
-        if let Some(report) = &self.delete_report {
-            let mut close = false;
+        if let Some(report) = self.delete_report.clone() {
             let mut retry = false;
-            close |=
-                theme::modal_keys(ctx, egui::Id::new("Compte rendu de suppression"), false).esc;
-            egui::Window::new("Compte rendu de suppression")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+            let state = self.show_dialog(
+                ctx,
+                "delete-report",
+                "Compte rendu de suppression",
+                440.0,
+                |this, ui, close_req| {
                     ui.label(errors::removed_summary(&report.removed));
                     for failure in &report.failed {
                         ui.label(theme::text(
@@ -2287,15 +2365,21 @@ impl Kinseat {
                         ));
                     }
                     if !report.failed.is_empty()
-                        && self.delete_retry_id.is_some()
-                        && ui.button("Réessayer").clicked()
+                        && this.delete_retry_id.is_some()
+                        && ui
+                            .add(
+                                egui::Button::new(theme::text("Réessayer", 14.0, theme::ON_ACCENT))
+                                    .fill(theme::ACCENT),
+                            )
+                            .clicked()
                     {
                         retry = true;
                     }
                     if ui.button("Fermer").clicked() {
-                        close = true;
+                        *close_req = true;
                     }
-                });
+                },
+            );
             if retry {
                 self.delete_report = None;
                 self.delete_seat = self.delete_retry_id.clone();
@@ -2306,7 +2390,7 @@ impl Kinseat {
                         purge_account: self.purge_account,
                     });
                 }
-            } else if close {
+            } else if state == theme::ModalAction::Closed {
                 self.delete_report = None;
                 self.delete_retry_id = None;
             }
@@ -2315,15 +2399,8 @@ impl Kinseat {
             let has_seat = self.accounts.as_ref().is_some_and(|accounts| {
                 accounts.iter().any(|a| a.username == account && a.has_seat)
             }) || self.seats.iter().any(|seat| seat.account_name == account);
-            let (mut cancel, mut confirm) = (false, false);
-            cancel |= theme::modal_keys(ctx, egui::Id::new("Supprimer ce membre ?"), false).esc;
-            egui::Window::new("Supprimer ce membre ?")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .max_width(480.0)
-                .show(ctx, |ui| {
-                    ui.set_width(440.0);
+            let mut confirm = false;
+            let state = self.show_dialog(ctx, "delete-member", "Supprimer ce membre ?", 440.0, |this, ui, close_req| {
                     ui.label(theme::text(
                         format!("Le compte Windows « {account} » et tous ses fichiers seront supprimés définitivement."),
                         14.0,
@@ -2332,22 +2409,23 @@ impl Kinseat {
                     if has_seat {
                         ui.label("Sa place sera supprimée aussi.");
                     }
-                    ui.checkbox(&mut self.delete_member_checked, "Je comprends");
-                    if self.seat_pending {
+                    ui.checkbox(&mut this.delete_member_checked, "Je comprends");
+                    if this.seat_pending {
                         ui.spinner();
                     }
                     ui.horizontal(|ui| {
                         if ui.button("Annuler").clicked() {
-                            cancel = true;
+                            *close_req = true;
                         }
                         if ui.add_enabled(
-                            views::member_delete_enabled(self.delete_member_checked, self.seat_pending),
-                            egui::Button::new(theme::text("Supprimer le membre", 14.0, theme::ON_ACCENT)).fill(theme::ERR),
+                            views::member_delete_enabled(this.delete_member_checked, this.seat_pending),
+                            egui::Button::new(theme::text("Supprimer le membre", 14.0, theme::ERR)).fill(theme::ERR_SOFT),
                         ).clicked() {
                             confirm = true;
                         }
                     });
                 });
+            let cancel = state == theme::ModalAction::Closed;
             if cancel && !self.seat_pending {
                 self.delete_member = None;
                 self.delete_member_checked = false;
@@ -2356,19 +2434,14 @@ impl Kinseat {
                 self.dispatch(Command::AccountDelete(account));
             }
         }
-        if let Some(report) = &self.member_delete_report {
-            let (mut close, mut retry) = (false, false);
-            close |= theme::modal_keys(
+        if let Some(report) = self.member_delete_report.clone() {
+            let mut retry = false;
+            let state = self.show_dialog(
                 ctx,
-                egui::Id::new("Compte rendu de suppression du membre"),
-                false,
-            )
-            .esc;
-            egui::Window::new("Compte rendu de suppression du membre")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+                "member-delete-report",
+                "Compte rendu de suppression du membre",
+                440.0,
+                |this, ui, close_req| {
                     ui.label(errors::removed_summary(&report.removed));
                     for failure in &report.failed {
                         ui.label(theme::text(
@@ -2388,15 +2461,16 @@ impl Kinseat {
                         ));
                     }
                     if !report.failed.is_empty()
-                        && self.member_delete_retry.is_some()
+                        && this.member_delete_retry.is_some()
                         && ui.button("Réessayer").clicked()
                     {
                         retry = true;
                     }
                     if ui.button("Fermer").clicked() {
-                        close = true;
+                        *close_req = true;
                     }
-                });
+                },
+            );
             if retry {
                 self.member_delete_report = None;
                 if let Some(account) = self.member_delete_retry.clone() {
@@ -2404,7 +2478,7 @@ impl Kinseat {
                     self.seat_pending = !self.demo;
                     self.dispatch(Command::AccountDelete(account));
                 }
-            } else if close {
+            } else if state == theme::ModalAction::Closed {
                 self.member_delete_report = None;
                 self.member_delete_retry = None;
                 self.delete_member_checked = false;
@@ -2481,152 +2555,191 @@ impl Kinseat {
             }
         }
     }
+    fn show_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        key: &'static str,
+        title: &str,
+        width: f32,
+        contents: impl FnOnce(&mut Self, &mut egui::Ui, &mut bool),
+    ) -> theme::ModalAction {
+        let mut modal = self.dialog_modals.remove(key).unwrap_or_default();
+        let state = modal.show(
+            ctx,
+            egui::Id::new(key),
+            width.min((ctx.screen_rect().width() - 80.0).max(200.0)),
+            self.reduced_motion,
+            |ui, close_req| {
+                ui.label(theme::title(title, 18.0));
+                ui.add_space(12.0);
+                contents(self, ui, close_req);
+            },
+        );
+        if state != theme::ModalAction::Closed {
+            self.dialog_modals.insert(key, modal);
+        }
+        state
+    }
     fn modals(&mut self, ctx: &egui::Context) {
         if self.logon_details {
-            let mut open = !theme::modal_keys(
+            let state = self.show_dialog(
                 ctx,
-                egui::Id::new("Programmes au démarrage des places"),
-                false,
-            )
-            .esc;
-            egui::Window::new("Programmes au démarrage des places")
-                .open(&mut open)
-                .collapsible(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .default_width(630.0)
-                .max_height(500.0)
-                .show(ctx, |ui| {
-                    if let Some(mut tasks) = self.logon_tasks.clone() {
-                        logon_tasks::sort(&mut tasks);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            ui.add_sized(
-                                [55.0, 22.0],
-                                egui::Label::new(theme::text("Choix", 13.0, theme::PRIMARY)),
-                            );
-                            ui.add_sized(
-                                [250.0, 22.0],
-                                egui::Label::new(theme::text("Programme", 13.0, theme::PRIMARY)),
-                            );
-                            ui.add_sized(
-                                [160.0, 22.0],
-                                egui::Label::new(theme::text("État", 13.0, theme::PRIMARY)),
-                            );
-                            ui.add_sized(
-                                [75.0, 22.0],
-                                egui::Label::new(theme::text("Action", 13.0, theme::PRIMARY)),
-                            );
-                        });
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            egui::Grid::new("logon-task-details")
-                                .striped(true)
-                                .show(ui, |ui| {
-                                    for task in &tasks {
-                                        let key = logon_tasks::key(task);
-                                        let mut selected = self.logon_selected.contains(&key);
-                                        if ui
-                                            .add_enabled_ui(!task.restricted, |ui| {
-                                                ui.add_sized(
-                                                    [55.0, 36.0],
-                                                    egui::Checkbox::new(&mut selected, ""),
-                                                )
-                                            })
-                                            .inner
-                                            .changed()
-                                        {
-                                            if selected {
-                                                self.logon_selected.push(key);
-                                            } else {
-                                                self.logon_selected.retain(|k| k != &key);
-                                            }
-                                        }
-                                        ui.vertical(|ui| {
-                                            ui.add_sized(
-                                                [250.0, 17.0],
-                                                egui::Label::new(logon_tasks::name(task))
-                                                    .truncate(),
-                                            );
-                                            ui.add_sized(
-                                                [250.0, 17.0],
-                                                egui::Label::new(theme::text(
-                                                    &task.name,
-                                                    11.0,
-                                                    theme::SECONDARY,
-                                                ))
-                                                .truncate(),
-                                            );
-                                        })
-                                        .response
-                                        .on_hover_text(
-                                            format!(
-                                                "{}{}\n{}\nCompte : {}",
-                                                task.path, task.name, task.execute, task.run_as
-                                            ),
-                                        );
-                                        ui.add_sized(
-                                            [160.0, 36.0],
-                                            egui::Label::new(if task.restricted {
-                                                "Limitée à ma session"
-                                            } else {
-                                                "À chaque place"
-                                            }),
-                                        );
-                                        if task.restricted && ui.button("Rétablir").clicked() {
-                                            self.logon_confirm = Some(vec![(
-                                                task.path.clone(),
-                                                task.name.clone(),
-                                                true,
-                                            )]);
-                                        } else if !task.restricted {
-                                            ui.label("—");
-                                        }
-                                        ui.end_row();
-                                    }
+                "logon-details",
+                "Programmes au démarrage des places",
+                630.0,
+                |this, ui, close_req| {
+                    egui::ScrollArea::vertical()
+                        .max_height(450.0)
+                        .show(ui, |ui| {
+                            if let Some(mut tasks) = this.logon_tasks.clone() {
+                                logon_tasks::sort(&mut tasks);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.add_sized(
+                                        [55.0, 22.0],
+                                        egui::Label::new(theme::text(
+                                            "Choix",
+                                            13.0,
+                                            theme::PRIMARY,
+                                        )),
+                                    );
+                                    ui.add_sized(
+                                        [250.0, 22.0],
+                                        egui::Label::new(theme::text(
+                                            "Programme",
+                                            13.0,
+                                            theme::PRIMARY,
+                                        )),
+                                    );
+                                    ui.add_sized(
+                                        [160.0, 22.0],
+                                        egui::Label::new(theme::text("État", 13.0, theme::PRIMARY)),
+                                    );
+                                    ui.add_sized(
+                                        [75.0, 22.0],
+                                        egui::Label::new(theme::text(
+                                            "Action",
+                                            13.0,
+                                            theme::PRIMARY,
+                                        )),
+                                    );
                                 });
+                                egui::ScrollArea::vertical().show(ui, |ui| {
+                                    egui::Grid::new("logon-task-details").striped(true).show(
+                                        ui,
+                                        |ui| {
+                                            for task in &tasks {
+                                                let key = logon_tasks::key(task);
+                                                let mut selected =
+                                                    this.logon_selected.contains(&key);
+                                                if ui
+                                                    .add_enabled_ui(!task.restricted, |ui| {
+                                                        ui.add_sized(
+                                                            [55.0, 36.0],
+                                                            egui::Checkbox::new(&mut selected, ""),
+                                                        )
+                                                    })
+                                                    .inner
+                                                    .changed()
+                                                {
+                                                    if selected {
+                                                        this.logon_selected.push(key);
+                                                    } else {
+                                                        this.logon_selected.retain(|k| k != &key);
+                                                    }
+                                                }
+                                                ui.vertical(|ui| {
+                                                    ui.add_sized(
+                                                        [250.0, 17.0],
+                                                        egui::Label::new(logon_tasks::name(task))
+                                                            .truncate(),
+                                                    );
+                                                    ui.add_sized(
+                                                        [250.0, 17.0],
+                                                        egui::Label::new(theme::text(
+                                                            &task.name,
+                                                            11.0,
+                                                            theme::SECONDARY,
+                                                        ))
+                                                        .truncate(),
+                                                    );
+                                                })
+                                                .response
+                                                .on_hover_text(format!(
+                                                    "{}{}\n{}\nCompte : {}",
+                                                    task.path, task.name, task.execute, task.run_as
+                                                ));
+                                                ui.add_sized(
+                                                    [160.0, 36.0],
+                                                    egui::Label::new(if task.restricted {
+                                                        "Limitée à ma session"
+                                                    } else {
+                                                        "À chaque place"
+                                                    }),
+                                                );
+                                                if task.restricted
+                                                    && ui.button("Rétablir").clicked()
+                                                {
+                                                    this.logon_confirm = Some(vec![(
+                                                        task.path.clone(),
+                                                        task.name.clone(),
+                                                        true,
+                                                    )]);
+                                                } else if !task.restricted {
+                                                    ui.label("—");
+                                                }
+                                                ui.end_row();
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.add_space(12.0);
+                                if ui.button("Les limiter à ma session…").clicked() {
+                                    this.logon_confirm = Some(
+                                        tasks
+                                            .iter()
+                                            .filter(|t| {
+                                                !t.restricted
+                                                    && this
+                                                        .logon_selected
+                                                        .contains(&logon_tasks::key(t))
+                                            })
+                                            .map(|t| (t.path.clone(), t.name.clone(), false))
+                                            .collect(),
+                                    );
+                                }
+                            } else if this.logon_error.is_none() {
+                                ui.label("Chargement des programmes…");
+                            }
+                            if let Some(error) = &this.logon_error {
+                                ui.colored_label(theme::ERR, error);
+                            }
+                            for report in &this.logon_report {
+                                ui.label(report);
+                            }
                         });
-                        ui.add_space(12.0);
-                        if ui.button("Les limiter à ma session…").clicked() {
-                            self.logon_confirm = Some(
-                                tasks
-                                    .iter()
-                                    .filter(|t| {
-                                        !t.restricted
-                                            && self.logon_selected.contains(&logon_tasks::key(t))
-                                    })
-                                    .map(|t| (t.path.clone(), t.name.clone(), false))
-                                    .collect(),
-                            );
-                        }
-                    } else if self.logon_error.is_none() {
-                        ui.label("Chargement des programmes…");
+                    if ui.button("Fermer").clicked() {
+                        *close_req = true;
                     }
-                    if let Some(error) = &self.logon_error {
-                        ui.colored_label(theme::ERR, error);
-                    }
-                    for report in &self.logon_report {
-                        ui.label(report);
-                    }
-                });
-            self.logon_details = open;
+                },
+            );
+            if state == theme::ModalAction::Closed {
+                self.logon_details = false;
+            }
         }
         if let Some(changes) = self.logon_confirm.clone() {
-            let (mut cancel, mut confirm) = (false, false);
-            cancel |= theme::modal_keys(
+            let mut confirm = false;
+            let state = self.show_dialog(
                 ctx,
-                egui::Id::new("Confirmer la modification des tâches Windows"),
-                false,
-            )
-            .esc;
-            egui::Window::new("Confirmer la modification des tâches Windows")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+                "logon-confirm",
+                "Confirmer la modification des tâches Windows",
+                460.0,
+                |this, ui, close_req| {
                     ui.label("Ces programmes seront modifiés après confirmation :");
                     for (path, name, restore) in &changes {
                         let key = format!("{path}{name}");
-                        let mut selected = self.logon_selected.contains(&key);
-                        let display = self
+                        let mut selected = this.logon_selected.contains(&key);
+                        let display = this
                             .logon_tasks
                             .as_ref()
                             .and_then(|tasks| {
@@ -2638,20 +2751,28 @@ impl Kinseat {
                             ui.label(format!("Rétablir : {display}"));
                         } else if ui.checkbox(&mut selected, display).changed() {
                             if selected {
-                                self.logon_selected.push(key);
+                                this.logon_selected.push(key);
                             } else {
-                                self.logon_selected.retain(|k| k != &key);
+                                this.logon_selected.retain(|k| k != &key);
                             }
                         }
                     }
                     if ui.button("Annuler").clicked() {
-                        cancel = true;
+                        *close_req = true;
                     }
-                    if ui.button("Confirmer").clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(theme::text("Confirmer", 14.0, theme::ON_ACCENT))
+                                .fill(theme::ACCENT),
+                        )
+                        .clicked()
+                    {
                         confirm = true;
+                        *close_req = true;
                     }
-                });
-            if cancel || confirm {
+                },
+            );
+            if state == theme::ModalAction::Closed {
                 self.logon_confirm = None;
             }
             if confirm {
@@ -2672,33 +2793,24 @@ impl Kinseat {
         self.join_modals(ctx);
         self.seat_settings_window(ctx);
         if self.pairing {
-            let mut cancel = false;
             let mut submit = false;
-            let keys = theme::modal_keys(ctx, egui::Id::new("Associer un appareil"), true);
-            cancel |= keys.esc;
-            submit |= keys.enter && !self.pair_pending;
-            egui::Window::new("Associer un appareil")
-                .collapsible(false).resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .max_width(460.0)
-                .show(ctx, |ui| {
-                    ui.set_width(420.0);
+            let state = self.show_dialog(ctx, "pair-manual", "Associer un appareil", 420.0, |this, ui, close_req| {
                     ui.label(theme::text("Sur l'appareil, ouvrez Kinseat Client et choisissez cette place : un code s'affiche.", 14.0, theme::SECONDARY));
                     ui.add_space(12.0);
                     ui.label("Place");
                     egui::ComboBox::from_id_salt("pair-place")
-                        .selected_text(self.seats.iter().find(|s| s.id == self.pair_seat)
+                        .selected_text(this.seats.iter().find(|s| s.id == this.pair_seat)
                             .map(|s| s.account_name.as_str()).unwrap_or("Choisir une place"))
                         .show_ui(ui, |ui| {
-                            for seat in &self.seats {
+                            for seat in &this.seats {
                                 if seat.status == "Ready" || seat.status == "Streaming" {
-                                    ui.selectable_value(&mut self.pair_seat, seat.id.clone(), &seat.account_name);
+                                    ui.selectable_value(&mut this.pair_seat, seat.id.clone(), &seat.account_name);
                                 }
                             }
                         });
-                    if !self.seats.iter().any(|s| s.status == "Ready" || s.status == "Streaming") {
+                    if !this.seats.iter().any(|s| s.status == "Ready" || s.status == "Streaming") {
                         ui.label(theme::text("Aucune place prête.", 13.0, theme::WARN));
-                        for seat in &self.seats {
+                        for seat in &this.seats {
                             ui.label(theme::text(
                                 format!("{} : {} — démarrez ou réparez-la depuis Places.",
                                     seat.account_name, views::status(&seat.status).0.to_lowercase()),
@@ -2706,18 +2818,18 @@ impl Kinseat {
                         }
                     }
                     ui.label("Nom de l'appareil");
-                    ui.add(egui::TextEdit::singleline(&mut self.pair_name).desired_width(330.0).char_limit(40));
+                    ui.add(egui::TextEdit::singleline(&mut this.pair_name).desired_width(330.0).char_limit(40));
                     ui.label("Code affiché sur l'appareil (4 chiffres)");
-                    ui.add(egui::TextEdit::singleline(&mut self.pair_pin).font(egui::FontId::monospace(22.0)).desired_width(110.0).char_limit(4));
-                    if let Some(error) = &self.devices_error { ui.label(theme::text(error, 13.0, theme::ERR)); }
+                    ui.add(egui::TextEdit::singleline(&mut this.pair_pin).font(egui::FontId::monospace(22.0)).desired_width(110.0).char_limit(4));
+                    if let Some(error) = &this.devices_error { ui.label(theme::text(error, 13.0, theme::ERR)); }
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Annuler").clicked() { cancel = true; }
-                        if ui.add_enabled(!self.pair_pending,
+                        if ui.button("Annuler").clicked() { *close_req = true; }
+                        if ui.add_enabled(!this.pair_pending,
                             egui::Button::new(theme::text("Associer", 14.0, theme::ON_ACCENT)).fill(theme::ACCENT)).clicked() { submit = true; }
                     });
                 });
-            if cancel {
+            if state == theme::ModalAction::Closed {
                 self.pairing = false;
                 self.pair_pin.clear();
                 self.devices_error = None;
@@ -2744,21 +2856,15 @@ impl Kinseat {
             }
         }
         if let Some((seat, name)) = self.remove_client.clone() {
-            let mut cancel = false;
             let mut confirm = false;
-            cancel |= theme::modal_keys(ctx, egui::Id::new("Retirer cet appareil ?"), false).esc;
-            egui::Window::new("Retirer cet appareil ?")
-                .collapsible(false).resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .max_width(460.0).show(ctx, |ui| {
-                    ui.set_width(400.0);
+            let state = self.show_dialog(ctx, "remove-client", "Retirer cet appareil ?", 400.0, |_this, ui, close_req| {
                     ui.label(theme::text(format!("{name} ne pourra plus se connecter à cette place sans nouvel appairage."), 14.0, theme::SECONDARY));
                     ui.horizontal(|ui| {
-                        if ui.button("Annuler").clicked() { cancel = true; }
-                        if ui.add(egui::Button::new("Retirer").fill(theme::ERR)).clicked() { confirm = true; }
+                        if ui.button("Annuler").clicked() { *close_req = true; }
+                        if ui.add(egui::Button::new(theme::text("Retirer", 14.0, theme::ERR)).fill(theme::ERR_SOFT)).clicked() { confirm = true; *close_req = true; }
                     });
                 });
-            if cancel || confirm {
+            if state == theme::ModalAction::Closed {
                 self.remove_client = None;
             }
             if confirm {
@@ -2772,46 +2878,27 @@ impl Kinseat {
                 .find(|s| s.id == seat)
                 .map(|s| s.account_name.clone())
                 .unwrap_or_else(|| "Membre inconnu".into());
-            let mut cancel = false;
             let mut submit = false;
-            let scrim_rect = ctx.screen_rect();
-            egui::Area::new(egui::Id::new("schedule-scrim"))
-                .order(egui::Order::Middle)
-                .fixed_pos(scrim_rect.min)
-                .show(ctx, |ui| {
-                    let (rect, _) = ui.allocate_exact_size(scrim_rect.size(), egui::Sense::click());
-                    ui.painter()
-                        .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(145));
-                });
-            // Entrée ignorée quand le message (multi-ligne) a le focus.
-            let message_focus = ctx.memory(|m| m.has_focus(egui::Id::new("schedule-message")));
-            let keys = theme::modal_keys(ctx, egui::Id::new("schedule-modal"), !message_focus);
-            cancel |= keys.esc;
-            submit |= keys.enter;
-            egui::Window::new("Programmer la fin de session").id(egui::Id::new("schedule-modal"))
-                .frame(egui::Frame::window(&ctx.style()).fill(theme::SURFACE))
-                .collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.set_min_width(440.0);
+            let state = self.show_dialog(ctx, "schedule-modal", "Programmer la fin de session", 440.0, |this, ui, close_req| {
                     ui.label(theme::title(format!("{member} · place {seat}"), 17.0));
                     ui.add_space(16.0);
                     ui.label("Délai avant la fin de session");
-                    ui.horizontal(|ui| { for n in [5, 10, 15, 30, 60] { if ui.selectable_label(self.minutes == n.to_string(), format!("{n} min")).clicked() { self.minutes = n.to_string(); } } });
-                    ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(&mut self.minutes).desired_width(64.0)); ui.label("minutes (1 à 120)"); });
+                    ui.horizontal(|ui| { for n in [5, 10, 15, 30, 60] { if ui.selectable_label(this.minutes == n.to_string(), format!("{n} min")).clicked() { this.minutes = n.to_string(); } } });
+                    ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(&mut this.minutes).desired_width(64.0).font(egui::TextStyle::Monospace)); ui.label("minutes (1 à 120)"); });
                     ui.add_space(12.0);
                     ui.label("Message affiché au joueur");
-                    ui.add(egui::TextEdit::multiline(&mut self.message).id(egui::Id::new("schedule-message")).desired_width(420.0).desired_rows(3));
-                    ui.label(theme::text(format!("{} / 220 caractères", self.message.chars().count()), 12.0, theme::SECONDARY));
+                    ui.add(egui::TextEdit::multiline(&mut this.message).desired_width(420.0).desired_rows(3));
+                    ui.label(theme::mono(format!("{} / 220 caractères", this.message.chars().count()), 12.0, theme::SECONDARY));
                     ui.add_space(12.0);
                     ui.label(theme::text("À zéro, le jeu et toutes les applications de la session se fermeront, même sans sauvegarde.", 14.0, theme::WARN));
-                    if let Some(error) = &self.modal_error { ui.label(theme::text(error, 14.0, theme::ERR)); }
+                    if let Some(error) = &this.modal_error { ui.label(theme::text(error, 14.0, theme::ERR)); }
                     ui.add_space(16.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Annuler").clicked() { cancel = true; }
+                        if ui.button("Annuler").clicked() { *close_req = true; }
                         if ui.add(egui::Button::new(theme::title("Programmer", 14.0).color(theme::ON_ACCENT)).fill(theme::ACCENT)).clicked() { submit = true; }
                     });
                 });
-            if cancel {
+            if state == theme::ModalAction::Closed {
                 self.schedule = None;
                 self.modal_error = None;
             }
@@ -2827,18 +2914,15 @@ impl Kinseat {
             }
         }
         if let Some(seat) = self.confirm_close.clone() {
-            let mut close = false;
             let mut confirm = false;
             let mut warn = false;
             let mut disconnect = false;
-            close |= theme::modal_keys(ctx, egui::Id::new("confirm-close"), false).esc;
-            egui::Window::new("Fermer la session ?")
-                .id(egui::Id::new("confirm-close"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.set_min_width(420.0);
+            let state = self.show_dialog(
+                ctx,
+                "confirm-close",
+                "Fermer la session ?",
+                420.0,
+                |this, ui, close_req| {
                     ui.label(theme::text(
                         "Choisissez comment terminer la session du joueur.",
                         14.0,
@@ -2850,32 +2934,50 @@ impl Kinseat {
                         theme::ERR,
                     ));
                     ui.add_space(12.0);
-                    let busy = self.seat_actions_pending.contains_key(&seat);
+                    let busy = this.seat_actions_pending.contains_key(&seat);
                     if busy {
                         ui.add(egui::Spinner::new());
                         ui.label("En cours…");
                     }
-                    if ui.button("Prévenir puis fermer").clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(theme::text(
+                                "Prévenir puis fermer",
+                                14.0,
+                                theme::ON_ACCENT,
+                            ))
+                            .fill(theme::ACCENT),
+                        )
+                        .clicked()
+                    {
                         warn = true;
+                        *close_req = true;
                     }
                     if ui
-                        .add_enabled(!busy, egui::Button::new("Fermer maintenant"))
+                        .add_enabled(
+                            !busy,
+                            egui::Button::new(theme::text("Fermer maintenant", 14.0, theme::ERR))
+                                .fill(theme::ERR_SOFT),
+                        )
                         .clicked()
                     {
                         confirm = true;
+                        *close_req = true;
                     }
                     if ui
                         .add_enabled(!busy, egui::Button::new("Seulement déconnecter le flux"))
                         .clicked()
                     {
                         disconnect = true;
+                        *close_req = true;
                     }
                     ui.add_space(8.0);
                     if ui.button("Annuler").clicked() {
-                        close = true;
+                        *close_req = true;
                     }
-                });
-            if close || confirm || warn || disconnect {
+                },
+            );
+            if state == theme::ModalAction::Closed {
                 self.confirm_close = None;
             }
             if warn {
@@ -2896,18 +2998,21 @@ impl Kinseat {
         }
         if self.schedule.is_none() && self.confirm_close.is_none() {
             if let Some(error) = self.modal_error.clone() {
-                let esc = theme::modal_keys(ctx, egui::Id::new("Action impossible"), false).esc;
-                if esc {
-                    self.modal_error = None;
-                }
-                egui::Window::new("Action impossible")
-                    .collapsible(false)
-                    .show(ctx, |ui| {
+                let state = self.show_dialog(
+                    ctx,
+                    "action-error",
+                    "Action impossible",
+                    400.0,
+                    |_this, ui, close_req| {
                         ui.label(theme::text(error, 14.0, theme::ERR));
                         if ui.button("Fermer").clicked() {
-                            self.modal_error = None;
+                            *close_req = true;
                         }
-                    });
+                    },
+                );
+                if state == theme::ModalAction::Closed {
+                    self.modal_error = None;
+                }
             }
         }
     }
@@ -2986,46 +3091,36 @@ impl eframe::App for Kinseat {
                 self.open_preview(id);
             }
         }
-        if !self.reduced_motion && self.page_transition.elapsed() < Duration::from_millis(240) {
-            ctx.request_repaint_after(Duration::from_millis(16));
-        }
-        if self.demo && self.preview.is_some()
-            || self.notices.iter().any(notice::TimedNotice::active)
-        {
+        if self.notices.iter().any(notice::TimedNotice::active) {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         self.rail(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::CANVAS).inner_margin(24))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(theme::title(self.page.label(), 21.0));
-                    if self.demo {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            egui::Frame::new()
-                                .fill(theme::SURFACE)
-                                .corner_radius(6)
-                                .inner_margin(egui::Margin::symmetric(10, 6))
-                                .show(ui, |ui| {
-                                    ui.label(theme::text(
-                                        "Données de démonstration",
-                                        12.0,
-                                        theme::ACCENT,
-                                    ));
-                                });
-                        });
-                    }
-                });
-                ui.add_space(24.0);
-                if !self.reduced_motion {
-                    let progress = (self.page_transition.elapsed().as_secs_f32() / 0.24).min(1.0);
-                    if progress < 1.0 {
-                        ui.add_space(12.0 * (1.0 - progress));
-                    }
-                }
-                let scroll = egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
+                theme::page_transition(ui, self.page, self.reduced_motion, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(theme::title(self.page.label(), 21.0));
+                        if self.demo {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                egui::Frame::new()
+                                    .fill(theme::SURFACE)
+                                    .corner_radius(6)
+                                    .inner_margin(egui::Margin::symmetric(10, 6))
+                                    .show(ui, |ui| {
+                                        ui.label(theme::text(
+                                            "Données de démonstration",
+                                            12.0,
+                                            theme::ACCENT,
+                                        ));
+                                    });
+                            });
+                        }
+                    });
+                    ui.add_space(24.0);
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
                         if self.fault.is_some() && self.page != Page::Settings {
                             self.show_fault(ui, ctx);
                             return;
@@ -3045,21 +3140,36 @@ impl eframe::App for Kinseat {
                                 if let Some(health) = &self.health {
                                     if let Some(intent) = overview::show(
                                         ui,
-                                        health,
-                                        &self.seats,
-                                        &self.notices,
-                                        self.reduced_motion,
+                                        overview::Props {
+                                            health,
+                                            seats: &self.seats,
+                                            notices: &self.notices,
+                                            clients: &self.clients,
+                                            selected_seat: self.selected_seat.as_deref(),
+                                            load_history: &self.load_history,
+                                            reduced: self.reduced_motion,
+                                        },
                                     ) {
                                         match intent {
+                                            overview::Intent::SelectSeat(id) => {
+                                                self.selected_seat = Some(id);
+                                            }
                                             overview::Intent::Preview(id) => self.open_preview(id),
+                                            overview::Intent::Message(id) => self.open_schedule(id),
+                                            overview::Intent::Notice5Min(id) => {
+                                                self.dispatch(Command::Schedule {
+                                                    seat: id,
+                                                    minutes: 5,
+                                                    message: session::DEFAULT_MESSAGE.into(),
+                                                });
+                                            }
+                                            overview::Intent::CancelNotice(id) => {
+                                                self.dispatch(Command::Cancel(id));
+                                            }
                                             overview::Intent::ConfirmClose(id) => {
-                                                self.confirm_close = Some(id)
+                                                self.confirm_close = Some(id);
                                             }
-                                            overview::Intent::Seats => self.page = Page::Seats,
                                             overview::Intent::AddSeat => self.open_add_seat(None),
-                                            overview::Intent::Cancel(id) => {
-                                                self.dispatch(Command::Cancel(id))
-                                            }
                                         }
                                     }
                                 } else {
@@ -3237,7 +3347,7 @@ impl eframe::App for Kinseat {
                             }
                         }
                     });
-                scroll_shadows(ui, &scroll);
+                });
             });
         self.preview_panel(ctx);
         self.modals(ctx);

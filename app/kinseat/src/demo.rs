@@ -45,15 +45,40 @@ pub fn data() -> (Health, Vec<Seat>) {
     })).expect("fixture santé");
     let seats = serde_json::from_value(serde_json::json!([
         {"id":"1","accountName":"Camille","sessionId":3,"status":"Streaming","width":1920,"height":1080,"fps":60,"portBase":48100,"launchApp":"Rocket League","createdAt":"2026-11-13T18:00:00Z","autoStart":true,"viGEmControllerIndex":0,"graphicsProfile":"Balanced","vramBudgetMb":3072,"vramUsedMb":2048,"lightening":{"emptyDesktop":true,"blockStartupApps":true,"blockVendorUtilities":true,"closeWindhawkTray":true}},
-        {"id":"2","accountName":"Yanis","sessionId":4,"status":"Streaming","width":2560,"height":1440,"fps":60,"portBase":48130,"launchApp":"Minecraft","createdAt":"2026-11-13T18:10:00Z","autoStart":true,"viGEmControllerIndex":1},
-        {"id":"3","accountName":"Léa","sessionId":5,"status":"Ready","width":1920,"height":1080,"fps":60,"portBase":48160,"createdAt":"2026-11-13T18:15:00Z","autoStart":false}
+        {"id":"2","accountName":"Yanis","sessionId":4,"status":"Streaming","width":2560,"height":1440,"fps":60,"portBase":48130,"launchApp":"Minecraft","createdAt":"2026-11-13T18:10:00Z","autoStart":true,"viGEmControllerIndex":1,"graphicsProfile":"Quality","vramBudgetMb":4096,"vramUsedMb":3200},
+        {"id":"3","accountName":"Léa","sessionId":5,"status":"Ready","width":1920,"height":1080,"fps":60,"portBase":48160,"createdAt":"2026-11-13T18:15:00Z","autoStart":false,"graphicsProfile":"Economy","vramBudgetMb":2048}
     ])).expect("fixture sièges");
     (health, seats)
+}
+
+pub fn load_history() -> ([f32; 30], [f32; 30], [f32; 30]) {
+    let cpu = [
+        61.0, 63.0, 64.0, 66.0, 65.0, 68.0, 70.0, 69.0, 71.0, 73.0, 72.0, 70.0, 74.0, 76.0, 75.0,
+        73.0, 74.0, 77.0, 79.0, 78.0, 76.0, 75.0, 77.0, 80.0, 81.0, 79.0, 77.0, 76.0, 77.0, 78.0,
+    ];
+    let gpu = [
+        48.0, 50.0, 51.0, 53.0, 52.0, 54.0, 56.0, 55.0, 57.0, 59.0, 58.0, 60.0, 61.0, 59.0, 58.0,
+        60.0, 62.0, 63.0, 61.0, 60.0, 62.0, 64.0, 65.0, 63.0, 62.0, 61.0, 63.0, 64.0, 63.0, 62.0,
+    ];
+    let encoder = [
+        28.0, 29.0, 30.0, 31.0, 30.0, 32.0, 33.0, 34.0, 33.0, 35.0, 36.0, 35.0, 34.0, 36.0, 37.0,
+        38.0, 37.0, 36.0, 38.0, 39.0, 40.0, 39.0, 38.0, 37.0, 39.0, 40.0, 39.0, 38.0, 37.0, 38.0,
+    ];
+    (cpu, gpu, encoder)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_load_history_has_30_points_in_range() {
+        let (cpu, gpu, encoder) = load_history();
+        for series in [&cpu, &gpu, &encoder] {
+            assert_eq!(series.len(), 30);
+            assert!(series.iter().all(|v| (0.0..=100.0).contains(v)));
+        }
+    }
 
     #[test]
     fn capture_logon_tasks_are_six_distinct_entries() {

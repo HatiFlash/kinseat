@@ -158,6 +158,43 @@ fn executables(folder: &Path, depth: usize) -> Vec<PathBuf> {
     found
 }
 
+fn source_label(source: &str) -> &str {
+    if source.eq_ignore_ascii_case("steam") {
+        "Steam"
+    } else if source.eq_ignore_ascii_case("epic") {
+        "Epic"
+    } else if source.eq_ignore_ascii_case("gog") {
+        "GOG"
+    } else if source.eq_ignore_ascii_case("ea") {
+        "EA"
+    } else if source.eq_ignore_ascii_case("ubisoft") {
+        "Ubisoft"
+    } else if source.eq_ignore_ascii_case("manual") {
+        "Manuel"
+    } else {
+        source
+    }
+}
+
+fn source_badge(ui: &mut egui::Ui, source: &str) {
+    let label = source_label(source);
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), egui::FontId::monospace(11.5), t::ACCENT);
+    let size = egui::vec2(galley.size().x + 16.0, 22.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, egui::CornerRadius::same(99), t::ACCENT_SOFT);
+    p.galley(
+        egui::pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        t::ACCENT,
+    );
+}
+
 #[derive(Default)]
 pub struct Panel {
     pub data: Option<Library>,
@@ -172,6 +209,7 @@ pub struct Panel {
     pub exe_path: String,
     /// Confirmation d'un octroi : jeu, membre, dossier exact envoyé au service.
     pub(crate) grant_confirm: Option<(String, String, String)>,
+    pub(crate) grant_modal: t::AnimatedModal,
     pub(crate) picker: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
     pub(crate) candidates: Vec<std::path::PathBuf>,
 }
@@ -426,33 +464,42 @@ impl Panel {
                 ui.horizontal(|ui| {
                     ui.set_min_height(30.0);
                     ui.label(t::title(&game.name, 16.0));
-                    let source_label = if game.source.eq_ignore_ascii_case("manual") {
-                        "Manuel"
-                    } else {
-                        &game.source
-                    };
-                    views::badge(ui, source_label, t::ACCENT);
+                    source_badge(ui, &game.source);
                     if let Some(pending) = self.pending.get(&game.id) {
                         progress(ui, pending);
-                    } else if game.source.eq_ignore_ascii_case("manual") {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(egui::Button::new("Retirer").min_size(egui::vec2(76.0, 30.0)))
-                                .clicked()
-                                && self.pending.begin(&game.id, PendingAction::Remove)
-                            {
-                                action = Some(Command::LibraryRemove(game.id.clone()));
-                            }
-                        });
+                    } else if game.source.eq_ignore_ascii_case("manual")
+                        && ui
+                            .add(
+                                egui::Button::new(t::text("Retirer", 12.5, t::SECONDARY))
+                                    .fill(t::SURFACE)
+                                    .stroke(egui::Stroke::new(1.0_f32, t::BORDER))
+                                    .corner_radius(egui::CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        && self.pending.begin(&game.id, PendingAction::Remove)
+                    {
+                        action = Some(Command::LibraryRemove(game.id.clone()));
                     }
                 });
-                ui.label(t::text(&game.install_path, 12.0, t::FAINT));
+                ui.label(t::mono(&game.install_path, 12.0, t::FAINT));
                 let options = self.options.get(&game.id).cloned().unwrap_or_else(|| SaveOptions { save_isolation: default_auto(), ..Default::default() });
                 ui.label(t::text(save_label(&options), 13.0, t::SECONDARY));
+                let can_edit = !self.loading && self.pending.get(&game.id).is_none();
                 let mut from_host = options.start_from_host_save;
-                if ui.add_enabled(!self.loading && self.pending.get(&game.id).is_none(),
-                    egui::Checkbox::new(&mut from_host, "Partir de la sauvegarde de l'hôte"))
-                    .changed() && self.pending.begin(&game.id, PendingAction::Update) {
+                let mut toggled = false;
+                ui.add_enabled_ui(can_edit, |ui| {
+                    ui.horizontal(|ui| {
+                        if t::toggle(ui, &mut from_host, reduced).changed() {
+                            toggled = true;
+                        }
+                        ui.label(t::text(
+                            "Partir de la sauvegarde hôte",
+                            13.0,
+                            t::PRIMARY,
+                        ));
+                    });
+                });
+                if toggled && self.pending.begin(&game.id, PendingAction::Update) {
                     action = Some(Command::LibrarySetOptions { game_id: game.id.clone(), start_from_host_save: from_host });
                 }
                 if let Some(store) = options.save_location.strip_prefix("cloud:").filter(|s| !s.is_empty()).or(options.store.as_deref().filter(|_| options.save_location.starts_with("cloud:"))) {
@@ -462,19 +509,35 @@ impl Panel {
                     ui.label(t::text("Autoriser pour :", 13.0, t::SECONDARY));
                     if let Some(accounts) = accounts {
                         for account in accounts.iter().filter(|a| a.is_managed) {
-                            let mut allowed = game.assigned_to.contains(&account.username);
+                            let allowed = game.assigned_to.contains(&account.username);
+                            let (pill_text, pill_fill, pill_stroke) = if allowed {
+                                (
+                                    t::text(format!("✓ {}", account.username), 12.5, t::ON_ACCENT),
+                                    t::ACCENT,
+                                    egui::Stroke::NONE,
+                                )
+                            } else {
+                                (
+                                    t::text(&account.username, 12.5, t::SECONDARY),
+                                    t::SURFACE,
+                                    egui::Stroke::new(1.0_f32, t::BORDER),
+                                )
+                            };
                             if ui
                                 .add_enabled(
-                                    !self.loading && self.pending.get(&game.id).is_none(),
-                                    egui::Checkbox::new(&mut allowed, &account.username),
+                                    can_edit,
+                                    egui::Button::new(pill_text)
+                                        .fill(pill_fill)
+                                        .stroke(pill_stroke)
+                                        .corner_radius(egui::CornerRadius::same(99)),
                                 )
-                                .changed()
+                                .clicked()
                                 && self.pending.begin(&game.id, PendingAction::Update)
                             {
                                 action = Some(Command::LibraryAssign {
                                     game_id: game.id.clone(),
                                     account: account.username.clone(),
-                                    allowed,
+                                    allowed: !allowed,
                                 });
                             }
                             if allowed {
@@ -489,6 +552,7 @@ impl Panel {
                                                 account.username.clone(),
                                                 access_folder(game).to_owned(),
                                             ));
+                                            self.grant_modal.reset();
                                         }
                                         ui.label(t::text("ou déplacez le jeu, par exemple dans C:\\Jeux", 12.0, t::SECONDARY));
                                     }
@@ -515,42 +579,58 @@ impl Panel {
             );
         }
         if let Some((game_id, account, folder)) = self.grant_confirm.clone() {
-            let (mut cancel, mut confirm) = (false, false);
-            let keys = t::modal_keys(
+            let mut confirm = false;
+            let can_grant = !self.loading && self.pending.get(&game_id).is_none();
+            let modal_state = self.grant_modal.show(
                 ui.ctx(),
-                egui::Id::new("Donner accès au dossier du jeu ?"),
-                true,
-            );
-            cancel |= keys.esc;
-            let can_confirm = !self.loading && self.pending.get(&game_id).is_none();
-            confirm |= keys.enter && can_confirm;
-            egui::Window::new("Donner accès au dossier du jeu ?")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ui.ctx(), |ui| {
-                    ui.label(format!(
-                        "Donner à {account} l'accès en lecture et exécution au dossier :"
+                egui::Id::new("library-grant-confirm"),
+                440.0,
+                reduced,
+                |ui, close_req| {
+                    ui.label(t::title("Donner accès au dossier du jeu ?", 17.0));
+                    ui.add_space(10.0);
+                    ui.label(t::text(
+                        format!("Donner à {account} l'accès en lecture et exécution au dossier :"),
+                        14.0,
+                        t::SECONDARY,
                     ));
-                    ui.label(t::text(&folder, 13.0, t::PRIMARY));
+                    ui.add_space(4.0);
+                    ui.label(t::mono(&folder, 13.0, t::PRIMARY));
+                    ui.add_space(14.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Annuler").clicked() {
-                            cancel = true;
+                        if ui
+                            .add(
+                                egui::Button::new(t::text("Annuler", 13.5, t::SECONDARY))
+                                    .fill(t::SURFACE)
+                                    .stroke(egui::Stroke::new(1.0_f32, t::BORDER))
+                                    .corner_radius(egui::CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
+                            *close_req = true;
                         }
                         if ui
-                            .add_enabled(can_confirm, egui::Button::new("Donner l'accès"))
+                            .add_enabled(
+                                can_grant,
+                                egui::Button::new(t::text("Donner l'accès", 13.5, t::ON_ACCENT))
+                                    .fill(t::ACCENT)
+                                    .corner_radius(egui::CornerRadius::same(8)),
+                            )
                             .clicked()
                         {
                             confirm = true;
+                            *close_req = true;
                         }
                     });
-                });
-            if cancel || confirm {
-                self.grant_confirm = None;
-            }
+                },
+            );
             if confirm && self.pending.begin(&game_id, PendingAction::Update) {
                 self.error = None;
                 action = Some(Command::LibraryGrant { game_id, account });
+            }
+            if modal_state == t::ModalAction::Closed {
+                self.grant_confirm = None;
+                self.grant_modal.reset();
             }
         }
         action

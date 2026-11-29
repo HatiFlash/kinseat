@@ -1,5 +1,5 @@
 use crate::{stream_menu, theme as t, Client, Screen, STREAM_SHORTCUTS};
-use egui::{Color32, RichText};
+use egui::Color32;
 use std::{
     net::{TcpStream, ToSocketAddrs},
     sync::{
@@ -15,21 +15,70 @@ struct Snapshot {
     host: String,
     elapsed: String,
     profile: String,
-    latency: String,
-    controllers: String,
+    latency: Option<String>,
+    controllers: Option<String>,
+    reduced_motion: bool,
     state: stream_menu::Panel,
 }
 
-fn stat_tile(ui: &mut egui::Ui, width: f32, label: &str, value: &str) {
+// Le progrès vit sur le viewport racine : le viewport natif peut être détruit entre deux images.
+#[derive(Clone)]
+struct DrawerMotion {
+    from: f32,
+    progress: f32,
+    target: bool,
+    started: Instant,
+}
+
+fn drawer_progress(ctx: &egui::Context, open: bool, reduced: bool) -> f32 {
+    let now = Instant::now();
+    let progress = ctx.data_mut(|data| {
+        let motion =
+            data.get_temp_mut_or_insert_with(egui::Id::new("stream-drawer-motion"), || {
+                DrawerMotion {
+                    from: 0.0,
+                    progress: 0.0,
+                    target: false,
+                    started: now,
+                }
+            });
+        if reduced {
+            motion.progress = if open { 1.0 } else { 0.0 };
+            motion.from = motion.progress;
+            motion.target = open;
+        } else {
+            if motion.target != open {
+                motion.from = motion.progress;
+                motion.started = now;
+                motion.target = open;
+            }
+            let fraction = (now.duration_since(motion.started).as_secs_f32() / 0.260).min(1.0);
+            motion.progress = motion.from
+                + ((if open { 1.0 } else { 0.0 }) - motion.from) * t::ease_out_cubic(fraction);
+        }
+        motion.progress
+    });
+    if (progress - if open { 1.0 } else { 0.0 }).abs() > 0.001 {
+        ctx.request_repaint();
+    }
+    progress
+}
+
+fn fact(ui: &mut egui::Ui, label: &str, value: &str, width: f32) {
     egui::Frame::new()
         .fill(t::SURFACE)
         .stroke(egui::Stroke::new(1.0_f32, t::BORDER))
-        .corner_radius(8)
-        .inner_margin(10)
+        .corner_radius(10)
+        .inner_margin(10.0)
         .show(ui, |ui| {
-            ui.set_width((width - 22.0).max(60.0));
-            ui.label(RichText::new(label).size(11.0).color(t::FAINT));
-            ui.label(RichText::new(value).size(13.0).color(t::PRIMARY));
+            ui.set_width(width - 20.0);
+            ui.set_min_height(52.0);
+            ui.label(t::text(label, 10.0, t::FAINT));
+            ui.label(t::mono(
+                if value.is_empty() { "—" } else { value },
+                11.0,
+                t::PRIMARY,
+            ));
         });
 }
 
@@ -38,134 +87,139 @@ fn draw(
     snapshot: &Snapshot,
     actions: &std::sync::mpsc::Sender<stream_menu::Action>,
 ) {
-    ui.set_width(336.0);
-    ui.add_space(16.0);
+    const INNER: f32 = 316.0;
+    ui.set_width(INNER);
     ui.horizontal(|ui| {
-        let (mark, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-        t::draw_brand_mark(ui.painter(), mark.min, 0.9);
-        ui.label(
-            RichText::new("Kinseat · Session")
-                .size(16.0)
-                .color(t::ACCENT)
-                .family(t::title_family()),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+        t::emblem(ui.painter(), rect);
+        ui.label(t::title("Kinseat · Session", 16.0));
+        if let Some(latency) = &snapshot.latency {
             egui::Frame::new()
-                .fill(t::OK.gamma_multiply(0.15))
-                .corner_radius(10)
-                .inner_margin(egui::Margin::symmetric(8, 3))
+                .fill(t::OK_SOFT)
+                .corner_radius(12)
+                .inner_margin(4.0)
                 .show(ui, |ui| {
-                    ui.label(RichText::new(&snapshot.latency).size(11.5).color(t::OK));
+                    ui.label(t::mono(latency, 10.0, t::OK));
                 });
-        });
+        }
     });
-    ui.add_space(6.0);
-    ui.separator();
-    ui.add_space(8.0);
-
-    // Grille compacte 2x2 des informations de session.
-    let tile_w = 158.0;
-    ui.horizontal(|ui| {
-        stat_tile(ui, tile_w, "Place", &snapshot.name);
-        stat_tile(ui, tile_w, "PC hôte", &snapshot.host);
-    });
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        stat_tile(ui, tile_w, "Durée", &snapshot.elapsed);
-        stat_tile(ui, tile_w, "Profil", &snapshot.profile);
-    });
-    if snapshot.controllers != "indisponible" {
-        ui.add_space(6.0);
-        stat_tile(ui, 324.0, "Manettes", &snapshot.controllers);
-    }
     ui.add_space(14.0);
-
-    let button = |ui: &mut egui::Ui, title: &str, action| {
+    let half = (INNER - 8.0) / 2.0;
+    for row in [
+        [
+            ("Place", snapshot.name.as_str()),
+            ("PC hôte", snapshot.host.as_str()),
+        ],
+        [
+            ("Durée", snapshot.elapsed.as_str()),
+            ("Profil", snapshot.profile.as_str()),
+        ],
+    ] {
+        ui.horizontal(|ui| {
+            ui.set_width(INNER);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (label, value) in row {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(half, 74.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| fact(ui, label, value, half),
+                );
+            }
+        });
+        ui.add_space(8.0);
+    }
+    if let Some(controllers) = &snapshot.controllers {
+        fact(ui, "Manettes", controllers, INNER);
+        ui.add_space(12.0);
+    }
+    ui.label(t::text("ACTIONS RAPIDES", 10.0, t::FAINT));
+    ui.add_space(6.0);
+    for (title, key) in [
+        ("Afficher les statistiques", b'S'),
+        ("Libérer la souris", b'Z'),
+        ("Plein écran / fenêtré", b'X'),
+        ("Coller le presse-papiers", b'V'),
+        ("Réduire", b'D'),
+    ] {
+        // Les libellés reflètent exactement les combinaisons injectées par send_shortcut.
+        let shortcut = STREAM_SHORTCUTS
+            .iter()
+            .find(|(keys, _)| keys.ends_with(key as char))
+            .map_or("", |(keys, _)| *keys);
+        let frame = egui::Frame::new()
+            .fill(t::SURFACE)
+            .stroke(egui::Stroke::new(1.0_f32, t::BORDER))
+            .corner_radius(10)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(INNER - 20.0);
+                ui.horizontal(|ui| {
+                    ui.label(t::text(title, 12.0, t::PRIMARY));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(t::mono(shortcut, 10.0, t::FAINT));
+                    });
+                });
+            });
         if ui
-            .add_sized([324.0, 32.0], egui::Button::new(title).corner_radius(8))
+            .interact(frame.response.rect, ui.id().with(key), egui::Sense::click())
             .clicked()
         {
-            let _ = actions.send(action);
+            let _ = actions.send(stream_menu::Action::Key(key));
         }
-    };
+        ui.add_space(4.0);
+    }
     if ui
         .add_sized(
-            [324.0, 36.0],
-            egui::Button::new(
-                RichText::new("Reprendre (Échap)")
-                    .size(14.0)
-                    .color(t::ON_ACCENT),
-            )
-            .fill(t::ACCENT)
-            .corner_radius(8),
+            [INNER, 28.0],
+            egui::Button::new(t::text("Raccourcis clavier", 11.0, t::SECONDARY)),
+        )
+        .clicked()
+    {
+        let _ = actions.send(stream_menu::Action::Shortcuts);
+    }
+    if snapshot.state.shortcuts {
+        for (keys, name) in STREAM_SHORTCUTS {
+            ui.label(t::mono(format!("{keys}  {name}"), 10.0, t::SECONDARY));
+        }
+    }
+    ui.add_space(14.0);
+    if ui
+        .add_sized(
+            [INNER, 38.0],
+            egui::Button::new(t::text("Reprendre le jeu (Alt+K)", 13.0, t::ON_ACCENT))
+                .fill(t::ACCENT)
+                .corner_radius(10),
         )
         .clicked()
     {
         let _ = actions.send(stream_menu::Action::Resume);
     }
-    ui.add_space(14.0);
-    ui.label(RichText::new("ACTIONS RAPIDES").size(11.0).color(t::FAINT));
     ui.add_space(6.0);
-    let quick = |ui: &mut egui::Ui, title: &str, key: u8| {
+    let quit = |ui: &mut egui::Ui, text: &str, action| {
         if ui
             .add_sized(
-                [158.0, 32.0],
-                egui::Button::new(RichText::new(title).size(12.5).color(t::PRIMARY))
-                    .fill(t::SURFACE)
-                    .corner_radius(8),
+                [INNER, 36.0],
+                egui::Button::new(t::text(text, 12.0, t::ERR))
+                    .fill(t::ERR_SOFT)
+                    .stroke(egui::Stroke::new(1.0_f32, t::ERR.gamma_multiply(0.35)))
+                    .corner_radius(10),
             )
             .clicked()
         {
-            let _ = actions.send(stream_menu::Action::Key(key));
+            let _ = actions.send(action);
         }
     };
-    ui.horizontal(|ui| {
-        quick(ui, "Statistiques", b'S');
-        quick(ui, "Libérer souris", b'Z');
-    });
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        quick(ui, "Plein écran", b'X');
-        quick(ui, "Coller texte", b'V');
-    });
-    ui.add_space(6.0);
-    button(ui, "Réduire la fenêtre", stream_menu::Action::Key(b'D'));
-    button(ui, "Raccourcis clavier", stream_menu::Action::Shortcuts);
-    if snapshot.state.shortcuts {
-        ui.add_space(4.0);
-        egui::Frame::new()
-            .fill(t::SURFACE)
-            .stroke(egui::Stroke::new(1.0_f32, t::BORDER))
-            .corner_radius(8)
-            .inner_margin(10)
-            .show(ui, |ui| {
-                for (keys, name) in STREAM_SHORTCUTS {
-                    ui.label(
-                        RichText::new(format!("{keys}  ·  {name}"))
-                            .size(11.5)
-                            .color(t::SECONDARY),
-                    );
-                }
-            });
-    }
-    ui.add_space(16.0);
-    ui.separator();
-    ui.add_space(10.0);
     if snapshot.state.confirm_quit {
-        ui.colored_label(t::ERR, "Quitter ce flux ?");
-        ui.add_space(6.0);
-        button(ui, "Confirmer la sortie", stream_menu::Action::Quit);
-        button(ui, "Annuler", stream_menu::Action::CancelQuit);
-    } else if ui
-        .add_sized(
-            [324.0, 34.0],
-            egui::Button::new(RichText::new("Quitter le flux").color(t::PRIMARY))
-                .fill(Color32::from_rgb(0x6b, 0x26, 0x24))
-                .corner_radius(8),
-        )
-        .clicked()
-    {
-        let _ = actions.send(stream_menu::Action::ConfirmQuit);
+        ui.label(t::text("Quitter ce flux ?", 12.0, t::ERR));
+        quit(ui, "Confirmer la sortie", stream_menu::Action::Quit);
+        if ui
+            .add_sized([INNER, 30.0], egui::Button::new("Annuler"))
+            .clicked()
+        {
+            let _ = actions.send(stream_menu::Action::CancelQuit);
+        }
+    } else {
+        quit(ui, "Quitter le flux", stream_menu::Action::ConfirmQuit);
     }
 }
 
@@ -225,7 +279,7 @@ impl Client {
             self.selected
                 .as_ref()
                 .map(|p| (p.name.clone(), p.host()))
-                .unwrap_or_else(|| ("indisponible".into(), "indisponible".into()))
+                .unwrap_or_else(|| (String::new(), String::new()))
         };
         Snapshot {
             name,
@@ -241,7 +295,7 @@ impl Client {
             } else {
                 self.stream_started
                     .map(|start| stream_menu::duration(start.elapsed()))
-                    .unwrap_or_else(|| "indisponible".into())
+                    .unwrap_or_default()
             },
             profile: if self.demo {
                 "1920×1080 · 60 i/s · 40 Mb/s · HEVC · Fenêtré sans bordure (démo)".into()
@@ -249,15 +303,20 @@ impl Client {
                 stream_menu::profile(&self.settings)
             },
             latency: if self.demo {
-                "18 ms (démo)".into()
+                Some("18 ms (démo)".into())
+            } else if self.latency_samples.is_empty() {
+                None
             } else {
-                stream_menu::latency(&self.latency_samples.iter().copied().collect::<Vec<_>>())
+                Some(stream_menu::latency(
+                    &self.latency_samples.iter().copied().collect::<Vec<_>>(),
+                ))
             },
             controllers: if self.demo {
-                "1 manette (démo)".into()
+                Some("1 manette (démo)".into())
             } else {
-                "indisponible".into()
+                None
             },
+            reduced_motion: self.settings.reduced_motion,
             state: self.panel.clone(),
         }
     }
@@ -344,17 +403,35 @@ impl Client {
                 }
             }
         }
-        if !self.panel.open {
+        let snapshot = self.snapshot();
+        let progress = drawer_progress(
+            ctx,
+            self.panel.open,
+            snapshot.reduced_motion || (self.demo && self.screenshot.is_some()),
+        );
+        if progress <= 0.0 && !self.panel.open {
             return;
         }
-        let snapshot = self.snapshot();
         let tx = self.panel_tx.clone();
         if self.demo {
-            egui::SidePanel::right("stream-menu-demo")
-                .exact_width(360.0)
-                .frame(egui::Frame::new().fill(t::RAIL).inner_margin(12.0))
+            let screen = ctx.screen_rect();
+            egui::Area::new(egui::Id::new("stream-menu-demo"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(
+                    screen.right() - 352.0 + (1.0 - progress) * 340.0,
+                    screen.top() + 12.0,
+                ))
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| draw(ui, &snapshot, &tx));
+                    egui::Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(20, 22, 28, 240))
+                        .stroke(egui::Stroke::new(1.0_f32, t::BORDER_STRONG))
+                        .corner_radius(16)
+                        .inner_margin(12.0)
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(screen.height() - 48.0)
+                                .show(ui, |ui| draw(ui, &snapshot, &tx));
+                        });
                 });
             return;
         }
@@ -365,33 +442,49 @@ impl Client {
                 crate::stream_windows::monitor_rect(moonlight)
             {
                 let scale = ctx.pixels_per_point();
-                let width = 360.0;
+                let width = 364.0;
                 let height = (bottom - top) as f32 / scale;
                 let builder = egui::ViewportBuilder::default()
                     .with_title("Kinseat — flux")
                     .with_decorations(false)
+                    .with_transparent(true)
                     .with_always_on_top()
                     .with_active(false)
                     .with_resizable(false)
                     .with_inner_size([width, height])
                     .with_position([right as f32 / scale - width, top as f32 / scale]);
                 let id = egui::ViewportId::from_hash_of("kinseat-stream-panel");
-                // eframe 0.32 ne crée un viewport différé qu'après le paint racine,
-                // puis sa fenêtre au prochain événement ; l'immédiat la crée ici,
-                // même si la fenêtre racine est entièrement derrière Moonlight.
+                // Le viewport ne disparaît qu'après la sortie ; le hook est libéré dès
+                // close_panel, afin de rendre le focus au jeu avant le prochain raccourci.
                 ctx.show_viewport_immediate(id, builder, move |child, _| {
-                    if child.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    if snapshot.state.open && child.input(|i| i.key_pressed(egui::Key::Escape)) {
                         let _ = tx.send(stream_menu::Action::Resume);
                     }
                     egui::CentralPanel::default()
-                        .frame(egui::Frame::new().fill(t::RAIL).inner_margin(12.0))
+                        .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
                         .show(child, |ui| {
-                            egui::ScrollArea::vertical().show(ui, |ui| draw(ui, &snapshot, &tx));
+                            egui::Area::new(egui::Id::new("stream-drawer"))
+                                .fixed_pos(egui::pos2(12.0 + (1.0 - progress) * 340.0, 12.0))
+                                .show(child, |ui| {
+                                    egui::Frame::new()
+                                        .fill(Color32::from_rgba_unmultiplied(20, 22, 28, 240))
+                                        .stroke(egui::Stroke::new(1.0_f32, t::BORDER_STRONG))
+                                        .corner_radius(16)
+                                        .inner_margin(12.0)
+                                        .show(ui, |ui| {
+                                            egui::ScrollArea::vertical()
+                                                .max_height(height - 48.0)
+                                                .show(ui, |ui| draw(ui, &snapshot, &tx));
+                                        });
+                                });
+                            let _ = ui;
                         });
                 });
-                if let Some(hook) = &self.hook {
-                    if !hook.set_panel(crate::stream_windows::panel_window()) {
-                        ctx.request_repaint_after(Duration::from_millis(50));
+                if self.panel.open {
+                    if let Some(hook) = &self.hook {
+                        if !hook.set_panel(crate::stream_windows::panel_window()) {
+                            ctx.request_repaint_after(Duration::from_millis(50));
+                        }
                     }
                 }
             } else {
