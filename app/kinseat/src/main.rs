@@ -3118,7 +3118,7 @@ impl eframe::App for Kinseat {
                         }
                     });
                     ui.add_space(24.0);
-                    egui::ScrollArea::vertical()
+                    let scroll = egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                         if self.fault.is_some() && self.page != Page::Settings {
@@ -3347,6 +3347,7 @@ impl eframe::App for Kinseat {
                             }
                         }
                     });
+                    scroll_shadows(ui, &scroll);
                 });
             });
         self.preview_panel(ctx);
