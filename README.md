@@ -4,7 +4,7 @@
 
 Kinseat transforme un PC Windows puissant en console partagée pour la famille ou la maison : chaque joueur reçoit sa propre **place**, c'est-à-dire une session Windows à lui, avec son écran virtuel, son son, sa manette et ses jeux. Il y joue depuis un autre appareil (PC portable, mini-PC Windows x64/ARM64, Linux ou Mac) grâce au streaming, pendant que la personne assise devant le PC continue de l'utiliser normalement.
 
-> Version en préparation : **0.3.23** (préversion — nouvelle interface « Dock & Split-Stage », pas encore publiée ; les versions publiées précédentes restent consultables sur la page des [versions (Releases)](https://github.com/HatiFlash/kinseat/releases)). Kinseat est testé sur un laboratoire de machines virtuelles et sur un vrai PC familial ; les limites connues sont listées dans chaque note de version (voir [docs/release-notes/0.3.23.md](docs/release-notes/0.3.23.md)).
+> Dernière version publiée : **0.3.23** (nouvelle interface « Dock & Split-Stage » ; les versions précédentes restent consultables sur la page des [versions (Releases)](https://github.com/HatiFlash/kinseat/releases)). Kinseat est testé sur un laboratoire de machines virtuelles et sur un vrai PC familial ; les limites connues sont listées dans chaque note de version (voir [docs/release-notes/0.3.23.md](docs/release-notes/0.3.23.md)).
 
 ![Vue d'ensemble : console de contrôle des places et inspecteur en direct](docs/images/0.3.23/host-overview-1280x800.png)
 *Kinseat Hôte : mini-dock d'icônes, vue d'ensemble avec inspecteur en direct et courbes CPU, GPU et encodeur. (Captures prises en mode démonstration, données fictives.)*
