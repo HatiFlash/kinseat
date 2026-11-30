@@ -121,7 +121,7 @@ En cas de problème, les journaux à joindre sont décrits dans [docs/kinseat/jo
 ## Limites connues
 
 - Version 0.3.23 : captures de ce README prises en mode démonstration (données fictives).
-- Version 0.3.22 (en préparation, test final sur l'Hôte Windows en attente) : un compte ajouté comme place sans avoir été créé par Kinseat n'est pas protégé ; une place disposant d'attributions LSA directes ou membre de groupes privilégiés (`Administrators`, `Backup Operators`) reste non protégée (signalée en avertissement) ; un compte Microsoft, Entra ID ou domaine non encore connu sur la machine n'obtient le droit d'arrêt qu'après sa première connexion (≤ 60 s) ; la conservation du droit d'arrêt pour les comptes normaux a été observée en préversion mais attend sa qualification finale.
+- Version 0.3.22 : un compte ajouté comme place sans avoir été créé par Kinseat n'est pas protégé ; une place disposant d'attributions LSA directes ou membre de groupes privilégiés (`Administrators`, `Backup Operators`) reste non protégée (signalée en avertissement) ; un compte Microsoft, Entra ID ou domaine non encore connu sur la machine n'obtient le droit d'arrêt qu'après sa première connexion (≤ 60 s).
 - Le partage de la carte graphique ne garantit pas une réservation stricte de mémoire vidéo par joueur : Kinseat surveille et prévient, il ne promet pas que tous les jeux lourds tourneront en même temps.
 - Les jeux à anti-triche noyau ou à DRM strict peuvent refuser de tourner dans une session secondaire.
 - Chaque version liste ses limites et ce qui a été réellement testé dans ses notes de publication.
