@@ -2123,7 +2123,7 @@ impl Client {
                 .show(ui, |ui| {
                     card(ui, |ui| {
                         // Garde une marge à droite : la carte occupe la place restante, 650 px au plus.
-                        ui.set_width((ui.available_width() - 48.0).min(650.0).max(0.0));
+                        ui.set_width((ui.available_width() - 48.0).clamp(0.0, 650.0));
                         ui.set_min_height((scroll_h - 52.0).max(0.0));
                         section(ui, CATEGORIES[self.category]);
                         space(ui, 15.0);
