@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ServiceProcess;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
@@ -44,6 +45,7 @@ public sealed class PowerAwareServiceLifetime : WindowsServiceLifetime
     internal static readonly TimeSpan ResumeSettleDelay = TimeSpan.FromSeconds(15);
 
     private readonly ILogger<PowerAwareServiceLifetime> _logger;
+    private readonly Logging.FileLoggerProvider _fileLogs;
     private readonly SeatReconcileRequests _requests;
 
     public PowerAwareServiceLifetime(
@@ -52,14 +54,61 @@ public sealed class PowerAwareServiceLifetime : WindowsServiceLifetime
         ILoggerFactory loggerFactory,
         IOptions<HostOptions> optionsAccessor,
         IOptions<WindowsServiceLifetimeOptions> windowsServiceOptionsAccessor,
-        SeatReconcileRequests requests)
+        SeatReconcileRequests requests,
+        Logging.FileLoggerProvider fileLogs)
         : base(environment, applicationLifetime, loggerFactory, optionsAccessor, windowsServiceOptionsAccessor)
     {
         _logger = loggerFactory.CreateLogger<PowerAwareServiceLifetime>();
+        _fileLogs = fileLogs;
         _requests = requests;
 
         // Must be set before ServiceBase.Run, which happens in WaitForStartAsync.
         CanHandlePowerEvent = true;
+    }
+
+    protected override void OnStop()
+    {
+        try { base.OnStop(); }
+        catch (AggregateException ex) when (IsShutdownEventLogFailure(ex))
+        {
+            // EventLog's RPC endpoint can already be gone while Windows shuts down.
+            // StopApplication has still signalled the other callbacks; do not turn this
+            // logging-only failure into a fatal exception on the SCM dispatch thread.
+            WriteShutdownDiagnostic(ex);
+        }
+    }
+
+    protected override void OnShutdown()
+    {
+        try { base.OnShutdown(); }
+        catch (AggregateException ex) when (IsShutdownEventLogFailure(ex))
+        {
+            WriteShutdownDiagnostic(ex);
+        }
+    }
+
+    private void WriteShutdownDiagnostic(Exception ex)
+    {
+        // Write through the independent file provider, not the composite ILogger that
+        // just failed in EventLog. Keep this best-effort: the OS may be tearing down IO.
+        try
+        {
+            var file = _fileLogs.CreateLogger(nameof(PowerAwareServiceLifetime));
+            file.Log(LogLevel.Warning, new EventId(0),
+                "Windows Event Log unavailable during service shutdown", ex,
+                static (message, _) => message);
+        }
+        catch (Exception) { /* No logging backend is guaranteed during OS shutdown. */ }
+    }
+
+    internal static bool IsShutdownEventLogFailure(Exception exception)
+    {
+        // Do not hide unrelated failures in application shutdown callbacks.
+        if (exception is AggregateException aggregate)
+            return aggregate.InnerExceptions.Count > 0
+                && aggregate.InnerExceptions.All(IsShutdownEventLogFailure);
+        return exception is Win32Exception { NativeErrorCode: 1717 or 1722 }
+            && exception.StackTrace?.Contains("EventLog", StringComparison.Ordinal) == true;
     }
 
     protected override bool OnPowerEvent(PowerBroadcastStatus powerStatus)
