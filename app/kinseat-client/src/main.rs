@@ -955,51 +955,57 @@ pub(crate) fn pairing_stepper(ui: &mut egui::Ui, steps: &[StepItem<'_>; 3], redu
         }
     }
 }
+const SETTINGS_COMBO_HEIGHT: f32 = 35.0;
+
 fn picker(ui: &mut egui::Ui, caption: &str, value: &mut String, options: &[&str]) {
     ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = SETTINGS_COMBO_HEIGHT;
         ui.allocate_ui_with_layout(
-            vec2(210.0, 35.0),
+            vec2(210.0, SETTINGS_COMBO_HEIGHT),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.spacing_mut().interact_size.y = 35.0;
-                ui.set_min_size(vec2(210.0, 35.0));
+                ui.set_min_size(vec2(210.0, SETTINGS_COMBO_HEIGHT));
                 ui.label(caption);
             },
         );
-        egui::ComboBox::from_id_salt(caption)
-            .selected_text(value.as_str())
-            .width(250.0)
-            .show_ui(ui, |ui| {
-                for option in options {
-                    ui.selectable_value(value, (*option).to_owned(), *option);
-                }
-            });
+        ui.vertical(|ui| {
+            egui::ComboBox::from_id_salt(caption)
+                .selected_text(value.as_str())
+                .width(250.0)
+                .show_ui(ui, |ui| {
+                    for option in options {
+                        ui.selectable_value(value, (*option).to_owned(), *option);
+                    }
+                });
+        });
     });
 }
 fn settings_grid(id: &str) -> egui::Grid {
     egui::Grid::new(id)
         .num_columns(2)
         .min_col_width(180.0)
-        .min_row_height(28.0)
+        .min_row_height(SETTINGS_COMBO_HEIGHT)
         .spacing(vec2(16.0, 8.0))
 }
 fn picker_row(ui: &mut egui::Ui, caption: &str, value: &mut String, options: &[&str]) {
-    let (rect, _) = ui.allocate_exact_size(vec2(180.0, 35.0), Sense::hover());
-    ui.painter().text(
-        rect.left_center(),
-        Align2::LEFT_CENTER,
-        caption,
-        egui::TextStyle::Body.resolve(ui.style()),
-        ui.visuals().text_color(),
+    ui.allocate_ui_with_layout(
+        vec2(180.0, SETTINGS_COMBO_HEIGHT),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_size(vec2(180.0, SETTINGS_COMBO_HEIGHT));
+            ui.label(caption);
+        },
     );
-    egui::ComboBox::from_id_salt(caption)
-        .selected_text(value.as_str())
-        .width(238.0)
-        .show_ui(ui, |ui| {
-            for option in options {
-                ui.selectable_value(value, (*option).to_owned(), *option);
-            }
-        });
+    ui.vertical(|ui| {
+        egui::ComboBox::from_id_salt(caption)
+            .selected_text(value.as_str())
+            .width(238.0)
+            .show_ui(ui, |ui| {
+                for option in options {
+                    ui.selectable_value(value, (*option).to_owned(), *option);
+                }
+            });
+    });
     ui.end_row();
 }
 fn toggle(ui: &mut egui::Ui, caption: &str, value: &mut bool) {
