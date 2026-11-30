@@ -984,7 +984,14 @@ fn settings_grid(id: &str) -> egui::Grid {
         .spacing(vec2(16.0, 8.0))
 }
 fn picker_row(ui: &mut egui::Ui, caption: &str, value: &mut String, options: &[&str]) {
-    ui.add_sized([180.0, 35.0], egui::Label::new(caption));
+    let (rect, _) = ui.allocate_exact_size(vec2(180.0, 35.0), Sense::hover());
+    ui.painter().text(
+        rect.left_center(),
+        Align2::LEFT_CENTER,
+        caption,
+        egui::TextStyle::Body.resolve(ui.style()),
+        ui.visuals().text_color(),
+    );
     egui::ComboBox::from_id_salt(caption)
         .selected_text(value.as_str())
         .width(238.0)
