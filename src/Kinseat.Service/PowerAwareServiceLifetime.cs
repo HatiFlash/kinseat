@@ -101,14 +101,37 @@ public sealed class PowerAwareServiceLifetime : WindowsServiceLifetime
         catch (Exception) { /* No logging backend is guaranteed during OS shutdown. */ }
     }
 
+    private const int RpcUnknownInterface = 1717;
+    private const int RpcServerUnavailable = 1722;
+
     internal static bool IsShutdownEventLogFailure(Exception exception)
     {
         // Do not hide unrelated failures in application shutdown callbacks.
         if (exception is AggregateException aggregate)
             return aggregate.InnerExceptions.Count > 0
                 && aggregate.InnerExceptions.All(IsShutdownEventLogFailure);
-        return exception is Win32Exception { NativeErrorCode: 1717 or 1722 }
-            && exception.StackTrace?.Contains("EventLog", StringComparison.Ordinal) == true;
+
+        if (exception is Win32Exception { NativeErrorCode: RpcUnknownInterface or RpcServerUnavailable })
+            return true;
+
+        if (exception is InvalidOperationException invalidOp)
+            return (invalidOp.InnerException is not null && IsShutdownEventLogFailure(invalidOp.InnerException))
+                || IsEventLogOrigin(invalidOp);
+
+        return false;
+    }
+
+    private static bool IsEventLogOrigin(Exception exception)
+    {
+        if (string.Equals(exception.Source, "System.Diagnostics.EventLog", StringComparison.Ordinal))
+            return true;
+
+        var declaringType = exception.TargetSite?.DeclaringType;
+        if (declaringType is null)
+            return false;
+
+        return string.Equals(declaringType.Assembly.GetName().Name, "System.Diagnostics.EventLog", StringComparison.Ordinal)
+            || declaringType.FullName?.StartsWith("System.Diagnostics.EventLog", StringComparison.Ordinal) == true;
     }
 
     protected override bool OnPowerEvent(PowerBroadcastStatus powerStatus)
