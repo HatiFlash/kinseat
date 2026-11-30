@@ -46,6 +46,7 @@ public sealed class PowerAwareServiceLifetime : WindowsServiceLifetime
 
     private readonly ILogger<PowerAwareServiceLifetime> _logger;
     private readonly Logging.FileLoggerProvider _fileLogs;
+    private readonly Logging.ShutdownSafeEventLogProvider _eventLogs;
     private readonly SeatReconcileRequests _requests;
 
     public PowerAwareServiceLifetime(
@@ -55,19 +56,23 @@ public sealed class PowerAwareServiceLifetime : WindowsServiceLifetime
         IOptions<HostOptions> optionsAccessor,
         IOptions<WindowsServiceLifetimeOptions> windowsServiceOptionsAccessor,
         SeatReconcileRequests requests,
-        Logging.FileLoggerProvider fileLogs)
+        Logging.FileLoggerProvider fileLogs,
+        Logging.ShutdownSafeEventLogProvider eventLogs)
         : base(environment, applicationLifetime, loggerFactory, optionsAccessor, windowsServiceOptionsAccessor)
     {
         _logger = loggerFactory.CreateLogger<PowerAwareServiceLifetime>();
         _fileLogs = fileLogs;
+        _eventLogs = eventLogs;
         _requests = requests;
 
         // Must be set before ServiceBase.Run, which happens in WaitForStartAsync.
         CanHandlePowerEvent = true;
+        AutoLog = false; // ServiceBase must not write to Event Log after its RPC endpoint stops.
     }
 
     protected override void OnStop()
     {
+        _eventLogs.BeginShutdown();
         try { base.OnStop(); }
         catch (AggregateException ex) when (IsShutdownEventLogFailure(ex))
         {
@@ -80,6 +85,7 @@ public sealed class PowerAwareServiceLifetime : WindowsServiceLifetime
 
     protected override void OnShutdown()
     {
+        _eventLogs.BeginShutdown();
         try { base.OnShutdown(); }
         catch (AggregateException ex) when (IsShutdownEventLogFailure(ex))
         {

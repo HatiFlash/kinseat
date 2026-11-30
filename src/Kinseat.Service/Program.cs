@@ -12,6 +12,7 @@ using MultiSeat.Service.Monitoring;
 using MultiSeat.Service.Sessions;
 using MultiSeat.Service.Storage;
 using MultiSeat.Service.Streaming;
+using Microsoft.Extensions.Logging.EventLog;
 
 // ── Steam shim undo mode ──────────────────────────────────────────────
 // Puts every Steam shortcut, steam:// handler and Run entry the Steam shim changed back as it was,
@@ -321,6 +322,22 @@ builder.Services.AddWindowsService(options =>
 {
     options.ServiceName = "MultiSeatService";
 });
+
+// AddWindowsService installs EventLog as a raw provider. During Windows shutdown its RPC
+// endpoint can disappear before background work and host callbacks finish logging. Keep the
+// provider for normal operation, but isolate only its known RPC failures after shutdown begins.
+if (Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService())
+{
+    var registration = builder.Services.FirstOrDefault(d => d.ServiceType == typeof(ILoggerProvider)
+        && d.ImplementationType == typeof(EventLogLoggerProvider));
+    if (registration is null)
+        throw new InvalidOperationException("Windows Service Event Log provider registration missing");
+    builder.Services.Remove(registration);
+    builder.Services.AddSingleton(sp => new ShutdownSafeEventLogProvider(
+        ActivatorUtilities.CreateInstance<EventLogLoggerProvider>(sp)));
+    builder.Services.AddSingleton<ILoggerProvider>(sp => sp.GetRequiredService<ShutdownSafeEventLogProvider>());
+    builder.Logging.AddFilter<ShutdownSafeEventLogProvider>(null, LogLevel.Warning);
+}
 
 // The same lifetime with power notifications, so a resume from sleep or hibernation re-checks the
 // seats (issue #87). Registered after AddWindowsService so it is the IHostLifetime the host uses,

@@ -130,7 +130,7 @@ public static class LogFilterInspector
     }
 
     private static bool IsEventLogProvider(ILoggerProvider provider) =>
-        provider.GetType().Name == "EventLogLoggerProvider";
+        provider.GetType().Name is "EventLogLoggerProvider" or "ShutdownSafeEventLogProvider";
 
     private static string DescribeProvider(ILoggerProvider provider)
     {
