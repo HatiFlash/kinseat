@@ -984,18 +984,10 @@ fn settings_grid(id: &str) -> egui::Grid {
         .spacing(vec2(16.0, 8.0))
 }
 fn picker_row(ui: &mut egui::Ui, caption: &str, value: &mut String, options: &[&str]) {
-    ui.allocate_ui_with_layout(
-        vec2(180.0, 35.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().interact_size.y = 35.0;
-            ui.set_min_size(vec2(180.0, 35.0));
-            ui.label(caption);
-        },
-    );
+    ui.add_sized([180.0, 35.0], egui::Label::new(caption));
     egui::ComboBox::from_id_salt(caption)
         .selected_text(value.as_str())
-        .width(250.0)
+        .width(238.0)
         .show_ui(ui, |ui| {
             for option in options {
                 ui.selectable_value(value, (*option).to_owned(), *option);
@@ -2131,7 +2123,7 @@ impl Client {
                 .show(ui, |ui| {
                     card(ui, |ui| {
                         // Garde une marge à droite : la carte occupe la place restante, 650 px au plus.
-                        ui.set_width((ui.available_width() - 48.0).clamp(420.0, 650.0));
+                        ui.set_width((ui.available_width() - 48.0).min(650.0).max(0.0));
                         ui.set_min_height((scroll_h - 52.0).max(0.0));
                         section(ui, CATEGORIES[self.category]);
                         space(ui, 15.0);
@@ -2185,34 +2177,12 @@ impl Client {
                                             "Fréquence écran",
                                         ],
                                     );
-                                    toggle(
-                                        ui,
-                                        "Débit automatique",
-                                        &mut self.settings.automatic_bitrate,
-                                    );
-                                    if !self.settings.automatic_bitrate {
-                                        ui.add(
-                                            egui::Slider::new(&mut self.settings.bitrate, 1..=150)
-                                                .text("Débit Mb/s"),
-                                        );
-                                    } else {
-                                        ui.label("");
-                                    }
-                                    ui.end_row();
                                     picker_row(
                                         ui,
                                         "Codec",
                                         &mut self.settings.codec,
                                         &["Automatique", "H.264", "HEVC", "AV1"],
                                     );
-                                    ui.label("");
-                                    text(
-                                        ui,
-                                        recommended_quality(self.device.screen, &self.settings.codec),
-                                        12.0,
-                                        t::OK,
-                                    );
-                                    ui.end_row();
                                     picker_row(
                                         ui,
                                         "Décodeur",
@@ -2220,6 +2190,29 @@ impl Client {
                                         &["Automatique", "Matériel", "Logiciel"],
                                     );
                                 });
+                                space(ui, 6.0);
+                                toggle(
+                                    ui,
+                                    "Débit automatique",
+                                    &mut self.settings.automatic_bitrate,
+                                );
+                                if !self.settings.automatic_bitrate {
+                                    ui.add(
+                                        egui::Slider::new(&mut self.settings.bitrate, 1..=150)
+                                            .text("Débit Mb/s"),
+                                    );
+                                }
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(recommended_quality(
+                                            self.device.screen,
+                                            &self.settings.codec,
+                                        ))
+                                        .size(12.0)
+                                        .color(t::OK),
+                                    )
+                                    .wrap(),
+                                );
                                 space(ui, 6.0);
                                 for (name, value) in [
                                     ("HDR", &mut self.settings.hdr),
@@ -2368,6 +2361,7 @@ impl Client {
                             6 => {
                                 text(ui, self.device.screen_label(), 15.0, t::PRIMARY);
                                 space(ui, 10.0);
+                                let value_width = (ui.available_width() - 196.0).max(1.0);
                                 settings_grid("settings-device-grid").show(ui, |ui| {
                                     for (k, v) in [
                                         ("Processeur", self.device.cpu.as_str()),
@@ -2377,7 +2371,13 @@ impl Client {
                                         ("Réseau", self.device.network.as_str()),
                                     ] {
                                         ui.label(k);
-                                        text(ui, v, 14.0, t::SECONDARY);
+                                        ui.add_sized(
+                                            [value_width, 28.0],
+                                            egui::Label::new(
+                                                RichText::new(v).size(14.0).color(t::SECONDARY),
+                                            )
+                                            .wrap(),
+                                        );
                                         ui.end_row();
                                     }
                                 });
