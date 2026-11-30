@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using Microsoft.Extensions.Logging.Provider;
 
 namespace MultiSeat.Service.Logging;
 
@@ -8,7 +7,7 @@ namespace MultiSeat.Service.Logging;
 /// Other logging errors (and failures outside shutdown) still propagate.
 /// </summary>
 [ProviderAlias("EventLog")]
-internal sealed class ShutdownSafeEventLogProvider : ILoggerProvider
+public sealed class ShutdownSafeEventLogProvider : ILoggerProvider
 {
     private readonly ILoggerProvider _inner;
     private volatile bool _stopping;
