@@ -28,6 +28,47 @@ public class ServiceShutdownTests
         Assert.Throws<Win32Exception>(() => provider.CreateLogger("test").LogWarning("still fails"));
     }
 
+    [Fact]
+    public void EventLogProvider_DoesNotInitializeWhileCreatingStartupLoggers()
+    {
+        var constructions = 0;
+        var categories = 0;
+        using var provider = new ShutdownSafeEventLogProvider(() =>
+        {
+            constructions++;
+            return new CountingProvider(() => categories++);
+        });
+
+        var first = provider.CreateLogger("service startup");
+        var second = provider.CreateLogger("another category");
+        Assert.Equal(0, constructions);
+        Assert.Equal(0, categories);
+        Assert.True(first.IsEnabled(LogLevel.Warning));
+        Assert.Equal(1, constructions);
+        Assert.Equal(1, categories);
+        Assert.True(second.IsEnabled(LogLevel.Warning));
+        Assert.Equal(1, constructions);
+        Assert.Equal(2, categories);
+    }
+
+    private sealed class CountingProvider(Action created) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName)
+        {
+            created();
+            return new CountingLogger();
+        }
+        public void Dispose() { }
+    }
+
+    private sealed class CountingLogger : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter) { }
+    }
+
     private sealed class ThrowingProvider(Func<Exception> error) : ILoggerProvider
     {
         public ILogger CreateLogger(string categoryName) => new ThrowingLogger(error);

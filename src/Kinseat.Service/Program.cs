@@ -334,7 +334,7 @@ if (Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindows
         throw new InvalidOperationException("Windows Service Event Log provider registration missing");
     builder.Services.Remove(registration);
     builder.Services.AddSingleton(sp => new ShutdownSafeEventLogProvider(
-        ActivatorUtilities.CreateInstance<EventLogLoggerProvider>(sp)));
+        () => ActivatorUtilities.CreateInstance<EventLogLoggerProvider>(sp)));
     builder.Services.AddSingleton<ILoggerProvider>(sp => sp.GetRequiredService<ShutdownSafeEventLogProvider>());
     builder.Logging.AddFilter<ShutdownSafeEventLogProvider>(null, LogLevel.Warning);
 }
