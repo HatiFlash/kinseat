@@ -419,6 +419,14 @@ try {
         Set-ItemProperty $uninstall -Name EstimatedSize -Value $size -Type DWord
     }
     $state.status='complete'; Save-State
+    # Une sauvegarde complète (environ 250 Mo) par mise à niveau : ne garder que celle de cette installation.
+    if($state.backup){
+        foreach($old in @(Get-ChildItem -LiteralPath $data -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^install-backup-[0-9a-f]{32}$' -and $_.FullName -ne $state.backup })){
+            if(Test-IsReparse $old.FullName){continue}
+            try { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction Stop }
+            catch { [IO.File]::AppendAllText($Log,"Ancienne sauvegarde conservée : $($old.FullName) : $($_.Exception.Message)`r`n") }
+        }
+    }
     Emit 'complete' 'ok' 'Installation terminée ; vérifier les composants optionnels' 100
 } catch {
     $failure=$_.Exception.Message
