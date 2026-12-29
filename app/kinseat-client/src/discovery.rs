@@ -44,21 +44,19 @@ pub fn is_link_local_v6(address: &str) -> bool {
     matches!(address.parse::<IpAddr>(), Ok(IpAddr::V6(v6)) if (v6.segments()[0] & 0xffc0) == 0xfe80)
 }
 
-/// Ajoute une annonce mDNS à la liste : un PC = une entrée. L'IPv4 est préférée à l'IPv6, et une
-/// IPv6 lien-local (inutilisable sans identifiant de zone) n'est jamais retenue.
-pub fn merge(places: &mut Vec<Place>, new: Place) {
-    if is_link_local_v6(&new.address) {
+/// Nombre d'adresses annoncées retenues : borne la mémoire et les sondes sur un réseau bruyant.
+const MAX_ADDRESSES: usize = 32;
+
+/// Retient une adresse annoncée en mDNS. Une IPv6 lien-local (inutilisable sans identifiant de
+/// zone) est ignorée. Un PC peut en avoir plusieurs : c'est la sonde `hello` qui tranche.
+pub fn remember(addresses: &mut Vec<String>, address: String) {
+    if is_link_local_v6(&address) || addresses.contains(&address) {
         return;
     }
-    let new_v4 = !new.address.contains(':');
-    match places.iter_mut().find(|p| p.name == new.name) {
-        Some(existing) => {
-            if new_v4 && existing.address.contains(':') {
-                *existing = new;
-            }
-        }
-        None => places.push(new),
+    if addresses.len() >= MAX_ADDRESSES {
+        addresses.remove(0);
     }
+    addresses.push(address);
 }
 
 /// Manual addresses must be IP literals (including bracketed IPv6) or DNS names, optionally with a port.
@@ -90,7 +88,8 @@ pub fn parse_address(raw: &str) -> Result<Place, &'static str> {
     })
 }
 
-pub fn browse(tx: Sender<Place>) {
+/// Envoie les adresses des PC qui annoncent un service de streaming sur le réseau local.
+pub fn browse(tx: Sender<String>) {
     thread::spawn(move || {
         let Ok(daemon) = mdns_sd::ServiceDaemon::new() else {
             return;
@@ -102,17 +101,7 @@ pub fn browse(tx: Sender<Place>) {
             match receiver.recv_timeout(Duration::from_secs(1)) {
                 Ok(mdns_sd::ServiceEvent::ServiceResolved(info)) => {
                     for ip in info.get_addresses() {
-                        let place = Place {
-                            name: info
-                                .get_fullname()
-                                .trim_end_matches(SERVICE)
-                                .trim_end_matches('.')
-                                .to_owned(),
-                            address: ip.to_string(),
-                            port: info.get_port(),
-                            session_access: None,
-                        };
-                        if tx.send(place).is_err() {
+                        if tx.send(ip.to_string()).is_err() {
                             let _ = daemon.shutdown();
                             return;
                         }
@@ -157,31 +146,18 @@ mod tests {
             assert!(parse_address(bad).is_err(), "{bad}");
         }
     }
-    fn place(name: &str, address: &str) -> Place {
-        Place {
-            name: name.into(),
-            address: address.into(),
-            port: 47989,
-            session_access: None,
-        }
-    }
     #[test]
-    fn one_entry_per_pc_ipv4_preferred_no_link_local() {
-        let mut places = Vec::new();
-        merge(&mut places, place("SALON", "fe80::1"));
-        assert!(places.is_empty());
-        merge(&mut places, place("SALON", "2a01:cb00::5"));
-        merge(&mut places, place("SALON", "192.168.1.20"));
-        merge(&mut places, place("SALON", "2a01:cb00::6"));
-        merge(&mut places, place("BUREAU", "192.168.1.30"));
-        assert_eq!(
-            places,
-            vec![
-                place("SALON", "192.168.1.20"),
-                place("BUREAU", "192.168.1.30")
-            ]
-        );
-        assert!(is_link_local_v6("fe80::abcd"));
+    fn announced_addresses_are_unique_usable_and_bounded() {
+        let mut seen = Vec::new();
+        for address in ["fe80::1", "192.168.1.20", "192.168.1.20", "2a01:cb00::5"] {
+            remember(&mut seen, address.into());
+        }
+        assert_eq!(seen, ["192.168.1.20", "2a01:cb00::5"]);
+        for n in 0..100 {
+            remember(&mut seen, format!("10.0.0.{n}"));
+        }
+        assert_eq!(seen.len(), MAX_ADDRESSES);
+        assert_eq!(seen.last().map(String::as_str), Some("10.0.0.99"));
         assert!(!is_link_local_v6("192.168.1.2"));
         assert!(!is_link_local_v6("2a01::1"));
     }

@@ -119,15 +119,20 @@ impl Client {
         ));
     }
     fn poll(&mut self) {
-        while let Ok(place) = self.found.try_recv() {
-            discovery::merge(&mut self.places, place);
+        while let Ok(address) = self.found.try_recv() {
+            discovery::remember(&mut self.addresses, address);
         }
-        self.join.schedule(&self.places);
+        if self.screen == Screen::Search {
+            self.join.schedule(&self.addresses);
+        }
+        self.watch_link();
         if let Some(notice) = self.join.poll_probes() {
             self.notice = Some(notice);
         }
         if let Some(place) = self.join.poll_phases() {
             self.settings.linked_place = Some(place.clone());
+            self.settings.linked_uuid.clear();
+            self.link.reset();
             self.selected = Some(place);
             self.notice = None;
             self.persist();
@@ -151,6 +156,7 @@ impl Client {
                 }
                 Event::Terminated(message) => {
                     self.stop_panel();
+                    self.link.reset();
                     self.launching = false;
                     self.playing = false;
                     self.stop_tx = None;
@@ -159,6 +165,7 @@ impl Client {
                 }
                 Event::Stopped(message) => {
                     self.stop_panel();
+                    self.link.reset();
                     self.launching = false;
                     self.playing = false;
                     self.stop_tx = None;
@@ -167,9 +174,81 @@ impl Client {
             }
         }
     }
+    /// Hors flux, vérifie que la place répond et suit le PC hôte s'il a changé d'adresse.
+    fn watch_link(&mut self) {
+        if self.screenshot.is_some()
+            || self.playing
+            || self.launching
+            || self.screen != Screen::Home
+        {
+            return;
+        }
+        let Some(place) = self.selected.clone() else {
+            return;
+        };
+        let Some(report) = self
+            .link
+            .poll(&place, &self.settings.linked_uuid, &self.addresses)
+        else {
+            return;
+        };
+        let mut changed = false;
+        if let Some(uuid) = report.uuid.filter(|u| *u != self.settings.linked_uuid) {
+            self.settings.linked_uuid = uuid;
+            changed = true;
+        }
+        if let Some(address) = report.moved_to {
+            let mut moved = place;
+            moved.address = address.clone();
+            if let Some(access) = &mut moved.session_access {
+                access.address = address.clone();
+            }
+            self.notice = Some(format!(
+                "Le PC hôte a changé d'adresse ({address}) : la liaison a été mise à jour."
+            ));
+            self.settings.linked_place = Some(moved.clone());
+            self.selected = Some(moved);
+            changed = true;
+        }
+        if changed {
+            self.persist();
+        }
+    }
+    /// Cadence de réveil sans interaction : le PC du joueur sert d'abord au décodage du flux.
+    fn idle_interval(&self) -> std::time::Duration {
+        #[cfg(windows)]
+        let waiting_for_window = self.moonlight_pid.is_some() && self.hook.is_none();
+        #[cfg(not(windows))]
+        let waiting_for_window = false;
+        std::time::Duration::from_millis(
+            if self.launching || waiting_for_window || self.join.is_active() {
+                100
+            } else {
+                500
+            },
+        )
+    }
+    /// Programme Moonlight trouvé ; la recherche (dossiers, PATH) est refaite toutes les 3 s au plus.
+    fn engine_program(&mut self) -> Option<std::path::PathBuf> {
+        let path = self.settings.engine_path.clone();
+        if let Some((at, seen, program)) = &self.engine_seen {
+            if *seen == path && at.elapsed().as_secs() < 3 {
+                return program.clone();
+            }
+        }
+        let program = self.engine().map(|e| e.program);
+        self.engine_seen = Some((std::time::Instant::now(), path, program.clone()));
+        program
+    }
     pub fn real_update(&mut self, ctx: &egui::Context) {
         self.poll();
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        if self
+            .unsaved_since
+            .is_some_and(|at| at.elapsed().as_millis() >= 600)
+        {
+            self.persist();
+        }
+        ctx.request_repaint_after(self.idle_interval());
         self.dock(ctx);
         self.top_bar(ctx);
         let screen = self.screen;
@@ -503,7 +582,13 @@ impl Client {
             0.5,
             |ui| {
                 section(ui, "Profil joueur");
-                profile_row(ui, &pseudo, "Résolution — · dernier jeu —", true, true);
+                profile_row(
+                    ui,
+                    &pseudo,
+                    &format!("{} · {} i/s", self.settings.resolution, self.settings.fps),
+                    true,
+                    true,
+                );
             },
             |ui| {
                 section(ui, "Inspecteur de connexion");
@@ -540,16 +625,37 @@ impl Client {
             }
         }
         submit |= clicked;
-        if submit {
+        let wait = self
+            .form
+            .blocked_until
+            .map(|until| {
+                until
+                    .saturating_duration_since(std::time::Instant::now())
+                    .as_secs()
+            })
+            .filter(|s| *s > 0);
+        if let Some(seconds) = wait {
+            self.form.message =
+                Some((false, format!("Trop d'essais : réessaie dans {seconds} s.")));
+        } else if self.form.blocked_until.take().is_some() {
+            self.form.message = None;
+        }
+        if submit && wait.is_none() {
             if self.demo {
                 self.notice = Some("Indisponible en démonstration".into());
             } else if profile::check_pin(&self.settings, &self.form.current) {
                 self.form.clear_pins();
                 self.form.message = None;
+                self.form.failures = 0;
                 self.screen = self.after_lock;
             } else {
                 self.form.current.clear();
                 self.form.message = Some((false, "Code PIN incorrect.".into()));
+                self.form.failures += 1;
+                let delay = profile::lock_delay(self.form.failures);
+                if !delay.is_zero() {
+                    self.form.blocked_until = Some(std::time::Instant::now() + delay);
+                }
             }
         }
     }
@@ -651,9 +757,19 @@ impl Client {
             self.screen = Screen::Search;
             return;
         };
-        let game = self.settings.app_name.clone();
+        let game = if self.settings.app_name == "Desktop" {
+            "Bureau Windows".to_owned()
+        } else {
+            self.settings.app_name.clone()
+        };
+        let status = self.link.label();
+        let advice = self.link.advice();
+        let version = self
+            .link
+            .host_version
+            .as_deref()
+            .and_then(|v| crate::link::version_advice(v, env!("CARGO_PKG_VERSION")));
         let quality = format!("{} · {} i/s", self.settings.resolution, self.settings.fps);
-        let suggestion = crate::recommended_quality(self.device.screen, &self.settings.codec);
         let reduced = self.settings.reduced_motion;
         let mut launch = false;
         let mut settings = false;
@@ -662,7 +778,7 @@ impl Client {
             ui,
             0.58,
             |ui| {
-                text(ui, "04 / BIBLIOTHÈQUE JOUEUR", 12.0, t::ACCENT);
+                text(ui, "TA PLACE", 12.0, t::ACCENT);
                 section(
                     ui,
                     &format!("ESPACE DE {}", self.settings.pseudo.to_uppercase()),
@@ -696,10 +812,16 @@ impl Client {
                         23.0,
                     ));
                     ui.separator();
-                    inspector_value(ui, "Sauvegardes", "—");
-                    inspector_value(ui, "Contrôleur", "—");
+                    inspector_value(ui, "Place", &status);
                     inspector_value(ui, "Qualité flux", &quality);
-                    text(ui, &suggestion, 12.0, t::OK);
+                    if let Some(advice) = advice {
+                        space(ui, 8.0);
+                        text(ui, advice, 13.0, t::WARN);
+                    }
+                    if let Some(version) = &version {
+                        space(ui, 8.0);
+                        text(ui, version, 13.0, t::WARN);
+                    }
                     space(ui, 20.0);
                     if self.playing || self.launching {
                         stop = wide_button(ui, "Arrêter", false);
@@ -716,6 +838,8 @@ impl Client {
             }
         }
         if launch {
+            // La fenêtre a pu changer d'écran depuis le démarrage.
+            self.device = crate::device::Device::detect(ui.ctx());
             self.start_stream();
         }
         if settings {
@@ -738,8 +862,15 @@ impl Client {
                 text(
                     ui,
                     format!(
-                        "Automatique : écran {} × {} (fréquence non mesurée)",
-                        self.device.screen.width, self.device.screen.height
+                        "Écran de cet appareil : {} × {}, {} Hz{}",
+                        self.device.screen.width,
+                        self.device.screen.height,
+                        self.device.screen.hz,
+                        if self.device.hz_measured {
+                            ""
+                        } else {
+                            " (estimation)"
+                        }
                     ),
                     13.0,
                     t::SECONDARY,
@@ -771,7 +902,15 @@ impl Client {
                     ui,
                     "Images/s",
                     &mut self.settings.fps,
-                    &["Automatique", "30", "60", "90", "120", "144"],
+                    &[
+                        "Automatique",
+                        "Fréquence écran",
+                        "30",
+                        "60",
+                        "90",
+                        "120",
+                        "144",
+                    ],
                 );
                 toggle(
                     ui,
@@ -803,7 +942,18 @@ impl Client {
                     ("HDR", &mut self.settings.hdr),
                     ("YUV 4:4:4", &mut self.settings.yuv444),
                     ("V-Sync", &mut self.settings.vsync),
-                    ("Frame pacing", &mut self.settings.frame_pacing),
+                    (
+                        "Images régulières (frame pacing)",
+                        &mut self.settings.frame_pacing,
+                    ),
+                    (
+                        "Adapter les réglages du jeu au flux",
+                        &mut self.settings.game_optimization,
+                    ),
+                    (
+                        "Garder l'écran allumé pendant le jeu",
+                        &mut self.settings.keep_awake,
+                    ),
                 ] {
                     toggle(ui, name, val);
                 }
@@ -826,7 +976,7 @@ impl Client {
                 );
                 toggle(
                     ui,
-                    "Couper le son hors focus",
+                    "Couper le son quand la fenêtre passe en arrière-plan",
                     &mut self.settings.mute_focus,
                 );
                 toggle(
@@ -851,7 +1001,38 @@ impl Client {
                     "Manette en arrière-plan",
                     &mut self.settings.background_gamepad,
                 );
-                toggle(ui, "Overlay performances Moonlight", &mut self.settings.osd);
+                for (name, value) in [
+                    ("Plusieurs manettes", &mut self.settings.multiple_gamepads),
+                    (
+                        "Inverser A/B et X/Y (manettes Nintendo)",
+                        &mut self.settings.swap_gamepad,
+                    ),
+                    (
+                        "Inverser les boutons de la souris",
+                        &mut self.settings.invert_mouse,
+                    ),
+                    (
+                        "Inverser le sens de défilement",
+                        &mut self.settings.invert_scroll,
+                    ),
+                    (
+                        "Statistiques de performance à l'écran",
+                        &mut self.settings.osd,
+                    ),
+                    (
+                        "Fermer le programme en quittant le flux",
+                        &mut self.settings.quit_after,
+                    ),
+                ] {
+                    toggle(ui, name, value);
+                }
+                #[cfg(windows)]
+                picker(
+                    ui,
+                    "Raccourci du tiroir en jeu",
+                    &mut self.settings.stream_menu_shortcut,
+                    &["Alt+K", "Ctrl+Alt+Maj+K", "Désactivé"],
+                );
             });
             space(ui, 12.0);
             card(ui, |ui| {
@@ -869,11 +1050,11 @@ impl Client {
                     text(ui, "Chemin Moonlight", 14.0, t::SECONDARY);
                     ui.text_edit_singleline(&mut self.settings.engine_path);
                 });
-                let engine = self.engine();
+                let engine = self.engine_program();
                 text(
                     ui,
                     match engine {
-                        Some(ref e) => format!("Moteur détecté : {}", e.program.display()),
+                        Some(ref program) => format!("Moteur détecté : {}", program.display()),
                         None => "Moteur Moonlight non détecté".into(),
                     },
                     14.0,
@@ -895,6 +1076,8 @@ impl Client {
                 space(ui, 10.0);
                 if action(ui, "Oublier ce PC", false) {
                     self.settings.linked_place = None;
+                    self.settings.linked_uuid.clear();
+                    self.link.reset();
                     self.selected = None;
                     self.return_to = Screen::Search;
                     self.screen = Screen::Search;
@@ -929,7 +1112,8 @@ impl Client {
             });
         });
         if self.settings != before {
-            self.persist();
+            // Écriture groupée : une frappe ou un curseur ne doit pas écrire à chaque image.
+            self.unsaved_since = Some(std::time::Instant::now());
         }
     }
 }

@@ -46,6 +46,8 @@ pub struct Settings {
     pub engine_path: String,
     pub device_name: String,
     pub linked_place: Option<crate::discovery::Place>,
+    /// Identifiant de la place liée : la reconnaît si le PC hôte change d'adresse.
+    pub linked_uuid: String,
     pub app_name: String,
     /// Profil du joueur (0.3.8) : pseudo, PIN en hash salé, identifiant d'appareil stable.
     pub pseudo: String,
@@ -99,6 +101,7 @@ impl Default for Settings {
             engine_path: String::new(),
             device_name: String::new(),
             linked_place: None,
+            linked_uuid: String::new(),
             app_name: "Desktop".into(),
             pseudo: String::new(),
             pin_salt: String::new(),
@@ -118,15 +121,31 @@ pub fn config_path() -> Option<PathBuf> {
     base.map(|v| v.join("kinseat").join("client.json"))
 }
 impl Settings {
-    pub fn load() -> Self {
-        let mut settings: Self = config_path()
-            .and_then(|p| fs::read(p).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+    /// Réglages enregistrés, et un message si le fichier était illisible.
+    pub fn load() -> (Self, Option<String>) {
+        config_path().map_or_else(Default::default, |path| Self::load_from(&path))
+    }
+    fn load_from(path: &std::path::Path) -> (Self, Option<String>) {
+        let Ok(bytes) = fs::read(path) else {
+            return Default::default();
+        };
+        let mut warning = None;
+        let mut settings: Self = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+            // Mis de côté : sinon le prochain enregistrement l'écraserait.
+            let kept = path.with_extension("json.illisible");
+            warning = Some(match fs::rename(path, &kept) {
+                Ok(()) => format!(
+                    "Les réglages étaient illisibles et ont été réinitialisés. Copie gardée : {}",
+                    kept.display()
+                ),
+                Err(e) => format!("Les réglages sont illisibles et ont été réinitialisés ({e})."),
+            });
+            Self::default()
+        });
         if settings.stream_menu_shortcut == "Alt+Z" {
             settings.stream_menu_shortcut = "Alt+K".into();
         }
-        settings
+        (settings, warning)
     }
     pub fn save(&self) -> std::io::Result<()> {
         let path = config_path()
@@ -136,7 +155,13 @@ impl Settings {
         }
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, bytes)?;
+        {
+            use std::io::Write;
+            let mut file = fs::File::create(&tmp)?;
+            file.write_all(&bytes)?;
+            // Sans cela, une coupure de courant peut laisser un fichier vide.
+            file.sync_all()?;
+        }
         fs::rename(tmp, path)
     }
 }
@@ -183,6 +208,21 @@ mod tests {
         assert_eq!(original.resolution, "Automatique");
         let mut changed = original;
         changed.shortcuts[1] = changed.shortcuts[0].clone();
+    }
+
+    #[test]
+    fn unreadable_settings_are_set_aside_not_lost() {
+        let dir = std::env::temp_dir().join(format!("kinseat-settings-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("client.json");
+        assert!(Settings::load_from(&path).1.is_none(), "premier lancement");
+        fs::write(&path, b"{\"pseudo\": \"Ali").unwrap();
+        let (settings, warning) = Settings::load_from(&path);
+        assert_eq!(settings, Settings::default());
+        assert!(warning.is_some());
+        assert!(!path.exists());
+        assert!(dir.join("client.json.illisible").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

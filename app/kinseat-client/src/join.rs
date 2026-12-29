@@ -34,6 +34,18 @@ const PAIR_LIMIT: Duration = Duration::from_secs(5 * 60);
 const MAX_ERRORS: u8 = 5;
 const MAX_RESPONSE: u64 = 64 * 1024;
 const REPROBE_AFTER: Duration = Duration::from_secs(5);
+/// Un PC listé est revérifié à ce rythme, et retiré après `MAX_MISSES` silences.
+const RECHECK_AFTER: Duration = Duration::from_secs(10);
+const MAX_MISSES: u32 = 2;
+
+/// Une adresse muette est interrogée de moins en moins souvent (5 s, 10 s… 80 s au plus).
+fn probe_delay(known: bool, misses: u32) -> Duration {
+    if known {
+        RECHECK_AFTER
+    } else {
+        REPROBE_AFTER * 2u32.pow(misses.min(4))
+    }
+}
 
 // ---------------------------------------------------------------- HTTP
 
@@ -47,11 +59,9 @@ fn decode_chunked(mut data: &[u8]) -> Option<Vec<u8>> {
         if size == 0 {
             return Some(out);
         }
-        if data.len() < size + 2 {
-            return None;
-        }
+        let next = size.checked_add(2).filter(|end| *end <= data.len())?;
         out.extend_from_slice(&data[..size]);
-        data = &data[size + 2..];
+        data = &data[next..];
     }
 }
 
@@ -578,7 +588,8 @@ pub struct ProbeResult {
 
 pub struct JoinUi {
     pub hosts: Vec<HostInfo>,
-    probing: HashMap<String, Instant>,
+    /// Dernière sonde et silences consécutifs, par adresse.
+    probing: HashMap<String, (Instant, u32)>,
     probe_tx: Sender<ProbeResult>,
     probe_rx: Receiver<ProbeResult>,
     pub manual_pending: bool,
@@ -608,7 +619,9 @@ impl JoinUi {
         self.phase.as_ref().is_some_and(Phase::is_active)
     }
     fn probe(&mut self, address: String, manual: bool) {
-        self.probing.insert(address.clone(), Instant::now());
+        let misses = self.probing.get(&address).map_or(0, |(_, n)| *n);
+        self.probing
+            .insert(address.clone(), (Instant::now(), misses));
         let tx = self.probe_tx.clone();
         thread::spawn(move || {
             let result = hello(&address);
@@ -619,17 +632,50 @@ impl JoinUi {
             });
         });
     }
-    /// Interroge `hello` pour chaque PC découvert pas encore connu (dédoublonné par adresse).
-    pub fn schedule(&mut self, places: &[Place]) {
-        for place in places {
-            let known = self.hosts.iter().any(|h| h.address == place.address);
+    /// Interroge `hello` sur chaque adresse annoncée, et revérifie les PC déjà listés.
+    pub fn schedule(&mut self, addresses: &[String]) {
+        let listed = self.hosts.iter().map(|h| h.address.clone());
+        let mut due: Vec<String> = addresses.iter().cloned().chain(listed).collect();
+        due.sort_unstable();
+        due.dedup();
+        for address in due {
+            let known = self.hosts.iter().any(|h| h.address == address);
             let recent = self
                 .probing
-                .get(&place.address)
-                .is_some_and(|t| t.elapsed() < REPROBE_AFTER);
-            if !known && !recent {
-                self.probe(place.address.clone(), false);
+                .get(&address)
+                .is_some_and(|(at, misses)| at.elapsed() < probe_delay(known, *misses));
+            if !recent {
+                self.probe(address, false);
             }
+        }
+    }
+    /// Un PC = une entrée, même s'il répond sur plusieurs adresses ; l'IPv4 est préférée.
+    fn answered(&mut self, info: HostInfo) {
+        if let Some(entry) = self.probing.get_mut(&info.address) {
+            entry.1 = 0;
+        }
+        match self
+            .hosts
+            .iter_mut()
+            .find(|h| h.address == info.address || h.name == info.name)
+        {
+            Some(known)
+                if known.address == info.address
+                    || (known.address.contains(':') && !info.address.contains(':')) =>
+            {
+                *known = info;
+            }
+            Some(_) => {}
+            None => self.hosts.push(info),
+        }
+    }
+    fn silent(&mut self, address: &str) {
+        let Some(entry) = self.probing.get_mut(address) else {
+            return;
+        };
+        entry.1 += 1;
+        if entry.1 >= MAX_MISSES {
+            self.hosts.retain(|h| h.address != address);
         }
     }
     pub fn probe_manual(&mut self, address: String) {
@@ -644,18 +690,14 @@ impl JoinUi {
                 self.manual_pending = false;
             }
             match done.result {
-                Ok(info) => {
-                    if !self.hosts.iter().any(|h| h.address == info.address) {
-                        self.hosts.push(info);
-                    }
-                }
+                Ok(info) => self.answered(info),
                 Err(_) if done.manual => {
                     notice = Some(format!(
                         "Aucun PC Kinseat ne répond à l'adresse {}.",
                         done.address
                     ));
                 }
-                Err(_) => {}
+                Err(_) => self.silent(&done.address),
             }
         }
         notice
@@ -732,6 +774,44 @@ mod tests {
             port: 48100,
             session_access: None,
         }
+    }
+
+    fn host(name: &str, address: &str) -> HostInfo {
+        HostInfo {
+            name: name.into(),
+            address: address.into(),
+            version: "0.3.25".into(),
+        }
+    }
+
+    #[test]
+    fn a_pc_is_listed_once_and_leaves_when_it_goes_silent() {
+        let mut ui = JoinUi::default();
+        ui.answered(host("SALON", "fd00::2"));
+        ui.answered(host("SALON", "10.0.0.2"));
+        ui.answered(host("SALON", "10.0.0.3"));
+        assert_eq!(ui.hosts, [host("SALON", "10.0.0.2")]);
+        ui.probing.insert("10.0.0.2".into(), (Instant::now(), 0));
+        ui.silent("10.0.0.2");
+        assert_eq!(ui.hosts.len(), 1, "un seul silence ne suffit pas");
+        ui.silent("10.0.0.2");
+        assert!(ui.hosts.is_empty());
+    }
+
+    #[test]
+    fn silent_addresses_are_probed_less_and_less() {
+        assert_eq!(probe_delay(false, 0), REPROBE_AFTER);
+        assert!(probe_delay(false, 3) > probe_delay(false, 1));
+        assert_eq!(probe_delay(false, 4), probe_delay(false, 400));
+    }
+
+    #[test]
+    fn oversized_chunk_is_refused_without_panicking() {
+        assert_eq!(decode_chunked(b"ffffffffffffffff\r\nabc"), None);
+        assert_eq!(
+            decode_chunked(b"3\r\nabc\r\n0\r\n\r\n").as_deref(),
+            Some(&b"abc"[..])
+        );
     }
 
     /// Vrai flux client contre un vrai Hôte : `KINSEAT_LIVE_HOST=ip [KINSEAT_LIVE_PSEUDO=Lea]

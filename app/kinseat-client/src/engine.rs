@@ -301,6 +301,7 @@ pub fn diagnostic(msg: &str) {
     if fs::create_dir_all(dir).is_err() {
         return;
     }
+    rotate(&path, MAX_LOG);
     let Ok(mut log) = OpenOptions::new().create(true).append(true).open(path) else {
         return;
     };
@@ -643,6 +644,37 @@ fn log() -> io::Result<std::fs::File> {
         .append(true)
         .open(log_dir()?.join("moonlight.log"))
 }
+/// Au-delà, le journal devient `<nom>.1` et un nouveau commence.
+const MAX_LOG: u64 = 4 * 1024 * 1024;
+
+fn rotate(path: &std::path::Path, max: u64) {
+    if fs::metadata(path).is_ok_and(|m| m.len() > max) {
+        let mut old = path.as_os_str().to_owned();
+        old.push(".1");
+        let _ = fs::rename(path, old);
+    }
+}
+fn rotate_moonlight_log() {
+    if let Ok(dir) = log_dir() {
+        rotate(&dir.join("moonlight.log"), MAX_LOG);
+    }
+}
+/// Fin d'un journal à partir de `start`.
+fn read_from(path: &std::path::Path, start: u64) -> io::Result<String> {
+    use io::Seek;
+    let mut file = fs::File::open(path)?;
+    file.seek(io::SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(&mut io::Read::take(file, MAX_LOG), &mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+fn ended_message(status: std::process::ExitStatus) -> String {
+    if status.success() {
+        "Flux terminé.".into()
+    } else {
+        format!("Moonlight s'est arrêté de façon inattendue ({status}). Détails dans Paramètres › Ouvrir les journaux.")
+    }
+}
 fn execute(engine: &Engine, args: &[String]) -> io::Result<std::process::Child> {
     let stdout = log()?;
     let stderr = stdout.try_clone()?;
@@ -768,6 +800,7 @@ fn pair_blocking(
         }
     }
     let before = paired_cert(&uuid);
+    rotate_moonlight_log();
     let log_start = log_dir()
         .ok()
         .and_then(|d| fs::metadata(d.join("moonlight.log")).ok())
@@ -775,11 +808,7 @@ fn pair_blocking(
     let new_log = || {
         log_dir()
             .ok()
-            .and_then(|d| fs::read(d.join("moonlight.log")).ok())
-            .map(|bytes| {
-                let start = usize::try_from(log_start).unwrap_or(0).min(bytes.len());
-                String::from_utf8_lossy(&bytes[start..]).into_owned()
-            })
+            .and_then(|d| read_from(&d.join("moonlight.log"), log_start).ok())
             .unwrap_or_default()
     };
     let already_paired = || new_log().contains("is already paired");
@@ -964,7 +993,7 @@ fn run_attempt(
             loop {
                 match child.try_wait() {
                     Ok(Some(status)) => {
-                        let _ = tx.send(Event::Stopped(format!("Moonlight terminé ({status})")));
+                        let _ = tx.send(Event::Stopped(ended_message(status)));
                         return Attempt::Done;
                     }
                     Err(e) => {
@@ -1005,7 +1034,7 @@ fn run_attempt(
                 } else if retry(status.success()) {
                     return Attempt::Retry;
                 } else {
-                    let _ = tx.send(Event::Stopped(format!("Moonlight terminé ({status})")));
+                    let _ = tx.send(Event::Stopped(ended_message(status)));
                 }
                 return Attempt::Done;
             }
@@ -1024,6 +1053,7 @@ fn run_attempt(
 pub fn stream(engine: Engine, place: Place, args: Vec<String>, tx: Sender<Event>) -> Sender<()> {
     let (stop_tx, stop_rx): (Sender<()>, Receiver<()>) = mpsc::channel();
     thread::spawn(move || {
+        rotate_moonlight_log();
         let mut attempt = 1;
         loop {
             match run_attempt(&engine, &place, &args, &tx, &stop_rx, attempt) {
@@ -1194,6 +1224,20 @@ mod tests {
             assert_eq!(&args[app + 1..], ["stream", "h:1"]);
         }
     }
+    #[test]
+    fn log_is_rotated_and_read_from_its_end() {
+        let dir = std::env::temp_dir().join(format!("kinseat-log-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.log");
+        fs::write(&path, b"ancien\nnouveau").unwrap();
+        rotate(&path, 100);
+        assert_eq!(read_from(&path, 7).unwrap(), "nouveau");
+        assert_eq!(read_from(&path, 999).unwrap(), "");
+        rotate(&path, 5);
+        assert!(!path.exists() && dir.join("m.log.1").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn retry_only_on_early_failure() {
         assert!(should_retry(1, false, false, false, "error 10055"));

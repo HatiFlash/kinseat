@@ -176,6 +176,16 @@ pub fn remove_pin(s: &mut Settings, current: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Essais libres avant temporisation, puis attente doublée à chaque erreur (30 s à 8 min).
+const FREE_ATTEMPTS: u32 = 5;
+pub fn lock_delay(failures: u32) -> std::time::Duration {
+    if failures < FREE_ATTEMPTS {
+        std::time::Duration::ZERO
+    } else {
+        std::time::Duration::from_secs(30) * 2u32.pow((failures - FREE_ATTEMPTS).min(4))
+    }
+}
+
 /// Champs de saisie des écrans de profil.
 #[derive(Default)]
 pub struct Form {
@@ -183,6 +193,9 @@ pub struct Form {
     pub current: String,
     pub pin: String,
     pub confirm: String,
+    /// Codes PIN refusés à la suite, et fin de l'attente imposée.
+    pub failures: u32,
+    pub blocked_until: Option<std::time::Instant>,
     /// (succès, message)
     pub message: Option<(bool, String)>,
 }

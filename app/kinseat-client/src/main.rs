@@ -3,6 +3,7 @@ mod device;
 mod discovery;
 mod engine;
 mod join;
+mod link;
 mod profile;
 mod real;
 mod recommend;
@@ -138,8 +139,14 @@ struct Client {
     fullscreen: bool,
     notice: Option<String>,
     demo: bool,
-    places: Vec<discovery::Place>,
-    found: std::sync::mpsc::Receiver<discovery::Place>,
+    /// Adresses annoncées sur le réseau local.
+    addresses: Vec<String>,
+    found: std::sync::mpsc::Receiver<String>,
+    link: link::Watcher,
+    /// Réglages modifiés, pas encore écrits sur le disque.
+    unsaved_since: Option<Instant>,
+    /// Dernière recherche de Moonlight : instant, chemin saisi, programme trouvé.
+    engine_seen: Option<(Instant, String, Option<PathBuf>)>,
     events_tx: std::sync::mpsc::Sender<engine::Event>,
     events_rx: std::sync::mpsc::Receiver<engine::Event>,
     selected: Option<discovery::Place>,
@@ -1027,7 +1034,7 @@ impl Client {
         }
         let (events_tx, events_rx) = std::sync::mpsc::channel();
         let (panel_tx, panel_rx) = std::sync::mpsc::channel();
-        let settings = Settings::load();
+        let (settings, settings_warning) = Settings::load();
         let selected = if demo {
             None
         } else {
@@ -1071,7 +1078,10 @@ impl Client {
             events_tx,
             events_rx,
             selected,
-            places: Vec::new(),
+            addresses: Vec::new(),
+            link: link::Watcher::default(),
+            unsaved_since: None,
+            engine_seen: None,
             manual_entry: false,
             manual_modal: t::AnimatedModal::new(),
             selected_host_addr: None,
@@ -1113,7 +1123,7 @@ impl Client {
             menu: false,
             connect_started: None,
             fullscreen: false,
-            notice: None,
+            notice: settings_warning.filter(|_| !demo),
         }
     }
     fn navigate(&mut self, screen: Screen) {
@@ -1716,6 +1726,7 @@ impl Client {
     }
 
     fn persist(&mut self) {
+        self.unsaved_since = None;
         if let Err(e) = self.settings.save() {
             self.notice = Some(format!("Paramètres non enregistrés : {e}"));
         }
@@ -2467,6 +2478,11 @@ impl Client {
     }
 }
 impl eframe::App for Client {
+    fn on_exit(&mut self) {
+        if self.unsaved_since.is_some() {
+            self.persist();
+        }
+    }
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.keyboard(ctx);
         if !self.demo {
