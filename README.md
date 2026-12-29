@@ -4,7 +4,7 @@
 
 Kinseat transforme un PC Windows puissant en console partagée pour la famille ou la maison : chaque joueur reçoit sa propre **place**, c'est-à-dire une session Windows à lui, avec son écran virtuel, son son, sa manette et ses jeux. Il y joue depuis un autre appareil (PC portable, mini-PC Windows x64/ARM64, Linux ou Mac) grâce au streaming, pendant que la personne assise devant le PC continue de l'utiliser normalement.
 
-> Dernière version publiée : **0.3.24** (correctif d'arrêt du service Windows et ajustement d'interface du Client ; les versions précédentes restent consultables sur la page des [versions (Releases)](https://github.com/HatiFlash/kinseat/releases)). Kinseat est testé sur un laboratoire de machines virtuelles et sur un vrai PC familial ; les limites connues sont listées dans chaque note de version (voir [docs/release-notes/0.3.24.md](docs/release-notes/0.3.24.md)).
+> Version du code : **0.3.25** (places qui se ferment et redémarrent sans perdre leurs appareils, Hôte plus réactif, Client plus explicite). Les installateurs publiés sont sur la page des [versions (Releases)](https://github.com/HatiFlash/kinseat/releases). Kinseat est testé sur un laboratoire de machines virtuelles et sur un vrai PC familial ; les limites connues sont listées dans chaque note de version (voir [docs/release-notes/0.3.25.md](docs/release-notes/0.3.25.md)).
 
 ![Vue d'ensemble : console de contrôle des places et inspecteur en direct](docs/images/0.3.23/host-overview-1280x800.png)
 *Kinseat Hôte : mini-dock d'icônes, vue d'ensemble avec inspecteur en direct et courbes CPU, GPU et encodeur. (Captures prises en mode démonstration, données fictives.)*
@@ -133,7 +133,7 @@ En cas de problème, les journaux à joindre sont décrits dans [docs/kinseat/jo
 | `src/Kinseat.Service` | service Windows (.NET 10) : places, sessions, manettes, bibliothèque, IPC d'administration |
 | `src/Kinseat.Shared` | modèles et constantes partagés (.NET 10) |
 | `src/Kinseat.SteamIsolation` | composant natif (C++) : isolation de Steam (`Kinseat.SteamHook`) et redirection des sauvegardes (`Kinseat.GameFiles`) |
-| `src/Kinseat.Tests` | suite de tests unitaires et d'intégration (2 288 tests) |
+| `src/Kinseat.Tests` | suite de tests unitaires et d'intégration (2 280 tests) |
 | `app/kinseat` | application Kinseat Hôte (Rust, egui) |
 | `app/kinseat-client` | Kinseat Client multi-plateformes (Rust, egui) et overlay `Alt+K` |
 | `app/kinseat-setup`, `app/kinseat-client-setup` | installateurs Windows autonomes |
