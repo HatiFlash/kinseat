@@ -88,6 +88,7 @@ internal sealed class AgentHost(
         internal required Process Process;
         internal NamedPipeServerStream? Pipe;
         internal bool Ready;
+        internal DateTimeOffset? ReadyAt;
         internal readonly SemaphoreSlim SendLock = new(1, 1);
     }
 
@@ -99,6 +100,8 @@ internal sealed class AgentHost(
         internal int Failures;
     }
     private readonly Dictionary<Guid, RetryState> _retries = new();
+    private static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan StableAfter = TimeSpan.FromMinutes(5);
     public event Action<Guid, JsonElement>? Received;
     public event Action<Guid>? Connected;
     public event Action<Guid>? Disconnected;
@@ -146,6 +149,13 @@ internal sealed class AgentHost(
                              ReferenceEquals(current, connection) && ProcessExited(connection.Process))
                     {
                         Stop(id, connection);
+                    }
+                    else if (connection.Ready && connection.ReadyAt is { } readyAt
+                             && DateTimeOffset.UtcNow - readyAt >= StableAfter
+                             && _retries.TryGetValue(id, out var retry))
+                    {
+                        // It ran fine for a while: its next exit is a first failure, not a sixth.
+                        retry.Failures = 0;
                     }
                 }
                 await Task.Delay(TimeSpan.FromSeconds(1), ct);
@@ -219,15 +229,21 @@ internal sealed class AgentHost(
         try
         {
             var pipe = connection.Pipe!;
-            await pipe.WaitForConnectionAsync(ct);
+            // An agent that hangs before its hello would otherwise hold the seat without previews
+            // or notices until the seat closes: dropping it here lets the loop start another.
+            using var helloTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            helloTimeout.CancelAfter(HelloTimeout);
+            await pipe.WaitForConnectionAsync(helloTimeout.Token);
             if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var pid) || pid != connection.Process.Id)
                 throw new UnauthorizedAccessException("Agent PID mismatch");
-            var hello = await AgentFraming.ReadAsync(pipe, ct);
+            var hello = await AgentFraming.ReadAsync(pipe, helloTimeout.Token);
+            helloTimeout.CancelAfter(Timeout.InfiniteTimeSpan);
             if (hello is null || !hello.Value.TryGetProperty("type", out var type) || type.GetString() != "hello"
                 || !hello.Value.TryGetProperty("pid", out var claimed) || claimed.GetInt32() != pid
                 || !hello.Value.TryGetProperty("sessionId", out var session)
                 || session.GetInt32() != seats.GetSeat(seatId)?.SessionId)
                 throw new UnauthorizedAccessException("Agent hello mismatch");
+            connection.ReadyAt = DateTimeOffset.UtcNow;
             connection.Ready = true;
             logger.LogInformation("Seat agent {SeatId} connected (PID {Pid})", seatId, pid);
             Connected?.Invoke(seatId);

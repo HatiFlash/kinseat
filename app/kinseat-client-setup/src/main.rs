@@ -39,6 +39,10 @@ impl Screen {
         }
     }
 }
+/// Installation result, and a warning to show even when it succeeded.
+#[cfg(windows)]
+type InstallOutcome = (Result<(), String>, Option<String>);
+
 struct Setup {
     screen: Screen,
     demo: bool,
@@ -54,7 +58,7 @@ struct Setup {
     frames: u8,
     pending: bool,
     #[cfg(windows)]
-    install_rx: Option<std::sync::mpsc::Receiver<(Result<(), String>, Option<String>)>>,
+    install_rx: Option<std::sync::mpsc::Receiver<InstallOutcome>>,
     error: Option<String>,
 }
 impl Setup {

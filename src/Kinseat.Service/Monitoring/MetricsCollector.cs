@@ -20,6 +20,11 @@ public sealed class MetricsCollector : IDisposable
     private readonly MultiSeatOptions _options;
     private readonly ILogger<MetricsCollector> _logger;
 
+    private const long RdpCheckIntervalMs = 30_000;
+    private bool? _rdpActive;
+    private long _rdpCheckedAt;
+
+    private readonly object _sync = new();
     private PerformanceCounter? _cpuCounter;
     private string _cpuName = string.Empty;
 
@@ -68,17 +73,30 @@ public sealed class MetricsCollector : IDisposable
         catch { /* non-critical */ }
     }
 
-    public SystemStatus Collect(SeatManager seatManager)
+    /// <param name="includeProcesses">
+    /// Also list the busiest processes. That walks every process and the whole TCP table, which
+    /// is by far the most expensive part, so callers that do not show it leave it out.
+    /// </param>
+    /// <remarks>
+    /// Serialized: rates are computed from the previous sample, and the pipe serves several
+    /// clients at once over collections that are not thread-safe.
+    /// </remarks>
+    public SystemStatus Collect(SeatManager seatManager, bool includeProcesses = true)
+    {
+        lock (_sync) return CollectCore(seatManager, includeProcesses);
+    }
+
+    private SystemStatus CollectCore(SeatManager seatManager, bool includeProcesses)
     {
         GetPhysicalMemory(out var totalMb, out var availMb);
         var gpu = _gpu.Query();
 
         var cpu = CollectCpu();
-        var (network, topProcesses) = CollectNetworkAndProcesses();
+        var (network, topProcesses) = CollectNetworkAndProcesses(includeProcesses);
         var disks = CollectDisks();
 
         int memPct = totalMb > 0 ? (int)((totalMb - availMb) * 100 / totalMb) : 0;
-        var rdpActive = _rdpWrapper.EnsureMultiSession(); // queried once, reused below
+        var rdpActive = MultiSessionActive();
         var health = ComputeHealth(
             cpu?.UtilizationPercent ?? 0,
             memPct,
@@ -107,6 +125,19 @@ public sealed class MetricsCollector : IDisposable
         };
     }
 
+    // The check queries TermService and parses the whole rdpwrap.ini. Its answer only changes with
+    // a Windows update or a reinstall, so there is no point repeating it at every poll.
+    private bool MultiSessionActive()
+    {
+        var now = Environment.TickCount64;
+        if (_rdpActive is not { } known || now - _rdpCheckedAt >= RdpCheckIntervalMs)
+        {
+            _rdpActive = known = _rdpWrapper.EnsureMultiSession();
+            _rdpCheckedAt = Environment.TickCount64;
+        }
+        return known;
+    }
+
     private CpuInfo CollectCpu()
     {
         int utilPct = 0;
@@ -125,7 +156,7 @@ public sealed class MetricsCollector : IDisposable
         };
     }
 
-    private (NetworkInfo network, List<TopProcess> processes) CollectNetworkAndProcesses()
+    private (NetworkInfo network, List<TopProcess> processes) CollectNetworkAndProcesses(bool includeProcesses)
     {
         long rxPerSec = 0, txPerSec = 0;
         string primaryAdapter = string.Empty;
@@ -168,7 +199,14 @@ public sealed class MetricsCollector : IDisposable
         }
         catch { /* non-critical */ }
 
+        var network = new NetworkInfo
+        {
+            PrimaryAdapter = primaryAdapter,
+            BytesReceivedPerSec = Math.Max(0, rxPerSec),
+            BytesSentPerSec = Math.Max(0, txPerSec)
+        };
         var topProcesses = new List<TopProcess>();
+        if (!includeProcesses) return (network, topProcesses);
         try
         {
             var now = DateTime.UtcNow;
@@ -222,15 +260,7 @@ public sealed class MetricsCollector : IDisposable
         }
         catch { /* non-critical */ }
 
-        return (
-            new NetworkInfo
-            {
-                PrimaryAdapter = primaryAdapter,
-                BytesReceivedPerSec = Math.Max(0, rxPerSec),
-                BytesSentPerSec = Math.Max(0, txPerSec)
-            },
-            topProcesses
-        );
+        return (network, topProcesses);
     }
 
     private static Dictionary<int, int> GetTcpConnectionCountByPid()

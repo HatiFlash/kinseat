@@ -24,6 +24,7 @@ public static class WebSocketHub
     }
 
     private static readonly ConcurrentDictionary<string, Client> _clients = new();
+    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(2);
 
     private static readonly JsonSerializerOptions _jsonOptions = new()
     {
@@ -114,12 +115,20 @@ public static class WebSocketHub
 
             // Serialize sends per socket: two concurrent broadcasts must not call
             // SendAsync on the same WebSocket at the same time.
-            await client.SendLock.WaitAsync();
+            // Bounded: seat provisioning awaits this broadcast, so one dashboard tab that stopped
+            // reading must not hold up everybody's seats.
+            using var timeout = new CancellationTokenSource(SendTimeout);
+            try { await client.SendLock.WaitAsync(timeout.Token); }
+            catch (OperationCanceledException)
+            {
+                _clients.TryRemove(id, out _);
+                continue;
+            }
             try
             {
                 if (client.Socket.State == WebSocketState.Open)
                     await client.Socket.SendAsync(bytes, WebSocketMessageType.Text,
-                        endOfMessage: true, CancellationToken.None);
+                        endOfMessage: true, timeout.Token);
             }
             catch
             {

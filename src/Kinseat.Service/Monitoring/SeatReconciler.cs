@@ -206,7 +206,7 @@ public sealed class SeatReconciler
                         break;
 
                     case ReconcileAction.Reprovision:
-                        await ReprovisionAsync(seat, preset!, pass.Reasons, ct);
+                        await ReprovisionAsync(seat, preset!, check?.Verdict, pass.Reasons, ct);
                         break;
                 }
             }
@@ -264,15 +264,19 @@ public sealed class SeatReconciler
         await BroadcastAsync(seat);
     }
 
-    private async Task ReprovisionAsync(SeatInfo seat, SeatPreset preset, string reasons, CancellationToken ct)
+    private async Task ReprovisionAsync(SeatInfo seat, SeatPreset preset,
+        SessionLauncher.SessionVerdict? verdict, string reasons, CancellationToken ct)
     {
         if (!TryUseBudgetFor(seat.AccountName)) return;
 
         _logger.LogWarning(
-            "Seat {Id} ({Account}): auto-start is on and the seat is not usable; tearing it down " +
-            "and setting it up again", seat.Id, seat.AccountName);
+            "Seat {Id} ({Account}): auto-start is on and the seat is not usable; setting it up " +
+            "again in place", seat.Id, seat.AccountName);
 
-        await _seatManager.TeardownSeatAsync(seat.Id, ct);
+        // Same seat, same port: devices already paired to it keep working. An Error seat is what
+        // the relaunch accepts, so a seat that has just lost its session goes through that state.
+        if (!SeatManager.IsDormant(seat.Status))
+            await MarkSessionLostAsync(seat, verdict ?? SessionLauncher.SessionVerdict.Gone);
         await _provisioner.ProvisionAsync(preset, reasons, ct);
     }
 

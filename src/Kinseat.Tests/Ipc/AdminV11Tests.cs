@@ -184,6 +184,31 @@ public class AdminV11Tests
     }
 
     [Fact]
+    public async Task ImmediateClosureIsReportedAsHostClosureEvenWhileItRuns()
+    {
+        var clock = new FakeTimeProvider(); var seat = Seat();
+        var scheduler = new NoticeScheduler(clock, new Channel(), (_, _) => Task.CompletedTask,
+            NullLogger<NoticeScheduler>.Instance);
+        DateTimeOffset? during = null;
+        await scheduler.WhileClosingAsync(seat.Id, () =>
+        { during = scheduler.LastHostClose(seat.Id); return Task.FromResult(true); });
+        Assert.Equal(clock.GetUtcNow(), during);
+        Assert.Equal(clock.GetUtcNow(), scheduler.LastHostClose(seat.Id));
+        Assert.Null(scheduler.LastHostClose(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task FailedImmediateClosureIsNotReportedAsHostClosure()
+    {
+        var seat = Seat();
+        var scheduler = new NoticeScheduler(new FakeTimeProvider(), new Channel(), (_, _) => Task.CompletedTask,
+            NullLogger<NoticeScheduler>.Instance);
+        await Assert.ThrowsAsync<IOException>(() =>
+            scheduler.WhileClosingAsync<bool>(seat.Id, () => throw new IOException("busy")));
+        Assert.Null(scheduler.LastHostClose(seat.Id));
+    }
+
+    [Fact]
     public async Task MissingAckFailsWithoutClosing()
     {
         var clock = new FakeTimeProvider(); var channel = new Channel(); var seat = Seat(); var closes = 0;

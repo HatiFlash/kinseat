@@ -59,6 +59,8 @@ public sealed class AdminPipeServer(
         return DefaultRequestTimeout;
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _lastAccess = new();
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
@@ -281,7 +283,12 @@ public sealed class AdminPipeServer(
                 ImpersonationGuard.EnsureProcessIdentity(logger, "AdminPipeServer after RunAsClient");
                 var listed = authorizations.Contains(sid);
                 var authorized = AdminAuthorizationStore.IsAllowed(elevated, isSystem, listed, member);
-                logger.LogInformation("Kinseat admin pipe client: {Identity}, elevated: {Elevated}, authorized account: {Listed}, allowed: {Allowed}",
+                // The app polls several times per second: say who connects once, then only on change.
+                var access = $"{elevated}/{listed}/{authorized}";
+                var level = _lastAccess.TryGetValue(name, out var previous) && previous == access
+                    ? LogLevel.Debug : LogLevel.Information;
+                _lastAccess[name] = access;
+                logger.Log(level, "Kinseat admin pipe client: {Identity}, elevated: {Elevated}, authorized account: {Listed}, allowed: {Allowed}",
                     name, elevated, listed, authorized);
                 object reply;
                 if (!authorized)
@@ -324,9 +331,9 @@ public sealed class AdminPipeServer(
                         if (method == "diagnostics.getLevel") return new { level = diagnosticLevel.Level };
                         if (method == "diagnostics.setLevel")
                         {
-                            var level = parameters.GetProperty("level").GetString()!;
-                            diagnosticLevel.Set(level);
-                            logger.LogInformation("Kinseat diagnostics level changed to {Level} by {Identity}", level, name);
+                            var requested = parameters.GetProperty("level").GetString()!;
+                            diagnosticLevel.Set(requested);
+                            logger.LogInformation("Kinseat diagnostics level changed to {Level} by {Identity}", requested, name);
                             return new { level = diagnosticLevel.Level };
                         }
                         if (method == "diagnostics.export")
@@ -340,7 +347,8 @@ public sealed class AdminPipeServer(
                             logger.LogInformation("Kinseat diagnostics exported by {Identity}", name);
                             return new { path };
                         }
-                        if (method == "system.health") return metrics.Collect(seats);
+                        // Polled every two seconds and the app shows no process list: skip its cost.
+                        if (method == "system.health") return metrics.Collect(seats, includeProcesses: false);
                         if (method == "seats.list")
                         {
                             var all = seats.GetAllSeats();
@@ -502,7 +510,8 @@ public sealed class AdminPipeServer(
                         {
                             var target = seats.GetSeat(seatId) ?? throw new AdminFault("not_found", "Siège introuvable");
                             var purge = parameters.TryGetProperty("purgeAccount", out var purgeFlag) && purgeFlag.GetBoolean();
-                            var result = await DeleteSeatAndAccountAsync(target, target.AccountName, sid, purge, ct);
+                            var result = await notices.WhileClosingAsync(seatId,
+                                () => DeleteSeatAndAccountAsync(target, target.AccountName, sid, purge, ct));
                             logger.LogInformation("Kinseat admin mutation {Method}, seat {SeatId}, caller {Identity}", method, seatId, name);
                             return result;
                         }
@@ -591,18 +600,35 @@ public sealed class AdminPipeServer(
                             case "seat.preview.stop": return await previews.StopAsync(seatId, ct, name);
                             case "seat.preview.frame": return previews.Frame(seatId);
                             case "seat.action":
+                                var action = parameters.GetProperty("action").GetString();
+                                if (action == "start")
+                                {
+                                    if (!SeatManager.IsDormant(seat.Status))
+                                        throw new AdminFault("conflict", "La place est déjà démarrée");
+                                    using var starting = await gpuBudget.AcquireMutationAsync(ct);
+                                    gpuBudget.RequireFits(seats.GetAllSeats(), seat.VramBudgetMb, seatId);
+                                    await seats.RelaunchSeatAsync(seatId, ct);
+                                    return new { ok = true };
+                                }
                                 if (seat.Status is not (SeatStatus.Ready or SeatStatus.Streaming))
                                     throw new AdminFault("conflict", "Le siège n'est pas prêt");
-                                switch (parameters.GetProperty("action").GetString())
+                                switch (action)
                                 {
-                                    case "disconnect": await seats.StopApollo(seatId); break;
+                                    case "disconnect":
+                                        await notices.WhileClosingAsync(seatId, async () =>
+                                        { await seats.StopApollo(seatId); return true; });
+                                        break;
                                     case "restart_stream": await seats.RestartApolloAsync(seatId, ct); break;
-                                    case "close": await seats.TeardownSeatAsync(seatId, ct); break;
+                                    case "close":
+                                        await notices.WhileClosingAsync(seatId, async () =>
+                                        { await seats.TeardownSeatAsync(seatId, ct); return true; });
+                                        break;
                                 }
                                 return new { ok = true };
                             default: throw new AdminFault("unknown_method", "Méthode inconnue");
                         }
-                    }, extraHandlers.SelectMany(h => h.Methods).ToHashSet(StringComparer.Ordinal)));
+                    }, extraHandlers.SelectMany(h => h.Methods).ToHashSet(StringComparer.Ordinal),
+                    (method, ex) => logger.LogWarning(ex, "Kinseat admin request {Method} failed", method)));
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(reply, Json);
                 if (bytes.Length + 1 > MaxResponseBytes)
                     bytes = JsonSerializer.SerializeToUtf8Bytes(AdminDispatcher.Error(null, "response_too_large", "Réponse supérieure à 4 Mio"), Json);
@@ -620,17 +646,21 @@ public sealed class AdminPipeServer(
         }
     }
 
-    private static async Task<byte[]?> ReadLineBoundedAsync(Stream stream, CancellationToken ct)
+    internal static async Task<byte[]?> ReadLineBoundedAsync(Stream stream, CancellationToken ct)
     {
-        using var buffer = new MemoryStream();
-        var one = new byte[1];
-        while (buffer.Length < MaxLineBytes)
+        // One request per connection, so nothing useful can follow the first line.
+        var buffer = new byte[4096];
+        var length = 0;
+        while (true)
         {
-            if (await stream.ReadAsync(one, ct) == 0) return null;
-            if (one[0] == '\n') return buffer.ToArray();
-            buffer.WriteByte(one[0]);
+            var read = await stream.ReadAsync(buffer.AsMemory(length), ct);
+            if (read == 0) return null;
+            var newline = buffer.AsSpan(length, read).IndexOf((byte)'\n');
+            if (newline >= 0) return length + newline < MaxLineBytes ? buffer[..(length + newline)] : null;
+            length += read;
+            if (length >= MaxLineBytes) return null;
+            if (length == buffer.Length) Array.Resize(ref buffer, Math.Min(buffer.Length * 4, MaxLineBytes));
         }
-        return null;
     }
 }
 
@@ -638,9 +668,10 @@ public sealed class AdminPipeServer(
 internal static class AdminDispatcher
 {
     internal static async Task<object> DispatchAsync(byte[] line, Func<string, JsonElement, Task<object?>> execute,
-        IReadOnlySet<string>? extraMethods = null)
+        IReadOnlySet<string>? extraMethods = null, Action<string, Exception>? onFailure = null)
     {
         ulong? requestId = null;
+        var called = "?";
         try
         {
             using var doc = JsonDocument.Parse(line);
@@ -654,7 +685,7 @@ internal static class AdminDispatcher
                 || root.EnumerateObject().Any(p => p.Name is not ("id" or "method" or "params")))
                 return Error(null, "invalid_request", "id, method et params requis");
             requestId = parsedId;
-            var method = methodElement.GetString()!;
+            var method = called = methodElement.GetString()!;
             var extra = extraMethods?.Contains(method) == true && method.StartsWith("library.", StringComparison.Ordinal);
             if (!extra && method is not ("system.health" or "seats.list" or "notices.list" or
                 "seat.notice.schedule" or "seat.notice.cancel" or "seat.preview.start" or
@@ -826,7 +857,7 @@ internal static class AdminDispatcher
                 return Error(requestId, "invalid_params", "Nom d'appareil invalide");
             if (method == "seat.action" &&
                 (parameters.GetProperty("action").ValueKind != JsonValueKind.String ||
-                 parameters.GetProperty("action").GetString() is not ("disconnect" or "restart_stream" or "close")))
+                 parameters.GetProperty("action").GetString() is not ("disconnect" or "restart_stream" or "close" or "start")))
                 return Error(requestId, "invalid_params", "Action inconnue");
             var result = await execute(method, parameters);
             return result is null ? Error(requestId, "unavailable", "Résultat indisponible") : new { id = requestId, result };
@@ -837,9 +868,10 @@ internal static class AdminDispatcher
         catch (SeatNotFoundException) { return Error(requestId, "not_found", "Siège introuvable"); }
         catch (ResourceConflictException) { return Error(requestId, "conflict", "Conflit de siège"); }
         catch (CapacityExhaustedException) { return Error(requestId, "conflict", "Limite de places atteinte"); }
-        catch (ArgumentException) { return Error(requestId, "invalid_params", "Paramètres invalides"); }
-        catch (InvalidOperationException) { return Error(requestId, "unavailable", "Opération indisponible : consultez le journal du service"); }
-        catch (Exception) { return Error(requestId, "internal_error", "Erreur du service"); }
+        // These replies send the user to the service log, so the log has to hold the cause.
+        catch (ArgumentException ex) { onFailure?.Invoke(called, ex); return Error(requestId, "invalid_params", "Paramètres invalides"); }
+        catch (InvalidOperationException ex) { onFailure?.Invoke(called, ex); return Error(requestId, "unavailable", "Opération indisponible : consultez le journal du service"); }
+        catch (Exception ex) { onFailure?.Invoke(called, ex); return Error(requestId, "internal_error", "Erreur du service"); }
     }
 
     internal static object Error(ulong? id, string code, string message) =>

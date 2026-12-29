@@ -50,6 +50,21 @@ public class PortAllocatorTests
     }
 
     [Fact]
+    public void TryReserve_TakesBackAFreeBlockOnlyOnce()
+    {
+        var allocator = new PortAllocator();
+        var first = allocator.Allocate();
+        var second = allocator.Allocate();
+        allocator.Release(second);
+
+        Assert.True(allocator.TryReserve(second));
+        Assert.False(allocator.TryReserve(second));      // already taken back
+        Assert.False(allocator.TryReserve(first));       // still held by another seat
+        Assert.False(allocator.TryReserve(second + 1));  // not a block
+        Assert.NotEqual(second, allocator.Allocate());
+    }
+
+    [Fact]
     public void PortOffsets_AreCorrect()
     {
         var allocator = new PortAllocator();

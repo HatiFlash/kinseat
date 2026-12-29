@@ -27,6 +27,7 @@ public sealed class NoticeScheduler : BackgroundService
     private readonly List<Notice> _notices = [];
     private readonly Dictionary<Guid, (long Deadline, long Wait, long Ack, long LastSend)> _timers = [];
     private readonly HashSet<Guid> _sending = [];
+    private readonly Dictionary<Guid, DateTimeOffset> _hostCloses = [];
     private readonly TimeSpan _connectionTimeout;
     private readonly TimeProvider _clock;
     private readonly IAgentChannel _agent;
@@ -91,8 +92,34 @@ public sealed class NoticeScheduler : BackgroundService
     internal DateTimeOffset? LastHostClose(Guid seatId)
     {
         lock (_gate)
-            return _notices.LastOrDefault(n => n.SeatId == seatId &&
+        {
+            var notice = _notices.LastOrDefault(n => n.SeatId == seatId &&
                 n.Phase is NoticePhase.Closing or NoticePhase.Closed)?.ClosedAtUtc;
+            return _hostCloses.TryGetValue(seatId, out var direct) && (notice is null || direct > notice)
+                ? direct : notice;
+        }
+    }
+
+    /// <summary>
+    /// Run a closure the host asked for without a notice. Recorded before it starts, because the
+    /// player's app asks why its stream ended while the seat is still shutting down; taken back
+    /// if the closure fails.
+    /// </summary>
+    internal async Task<T> WhileClosingAsync<T>(Guid seatId, Func<Task<T>> close)
+    {
+        var at = _clock.GetUtcNow();
+        lock (_gate)
+        {
+            foreach (var old in _hostCloses.Where(c => at - c.Value > TimeSpan.FromMinutes(10)).Select(c => c.Key).ToArray())
+                _hostCloses.Remove(old);
+            _hostCloses[seatId] = at;
+        }
+        try { return await close(); }
+        catch
+        {
+            lock (_gate) _hostCloses.Remove(seatId);
+            throw;
+        }
     }
 
     internal Notice Schedule(SeatInfo seat, int minutes, string message)
@@ -103,6 +130,10 @@ public sealed class NoticeScheduler : BackgroundService
         {
             if (_notices.Any(n => n.SeatId == seat.Id && n.Phase is NoticePhase.Pending or NoticePhase.Sending or NoticePhase.Displayed or NoticePhase.Closing))
                 throw new AdminFault("conflict", "Un préavis est déjà actif");
+            // List() shows the last 20 finished notices; older ones serve nothing.
+            foreach (var old in _notices.Where(n => n.Phase is NoticePhase.Closed or NoticePhase.Failed or NoticePhase.Cancelled)
+                         .SkipLast(50).ToArray())
+                _notices.Remove(old);
             var now = _clock.GetTimestamp();
             var created = _clock.GetUtcNow();
             var notice = new Notice

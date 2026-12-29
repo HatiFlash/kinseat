@@ -33,6 +33,20 @@ public sealed class PortAllocator
         }
     }
 
+    /// <summary>
+    /// Take back one precise block. False when it belongs to another seat, or is not a block of
+    /// this allocator; nothing changes in that case.
+    /// </summary>
+    public bool TryReserve(int portBase)
+    {
+        lock (_lock)
+        {
+            if (!_available.Remove(portBase)) return false;
+            _allocated.Add(portBase);
+            return true;
+        }
+    }
+
     public void Release(int portBase)
     {
         lock (_lock)

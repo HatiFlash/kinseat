@@ -148,7 +148,17 @@ public sealed class KinseatContractTests
     [Fact]
     public void ExistingSeatPresetIsSkippedRegardlessOfAccountCase()
     {
-        Assert.True(AutoStartProvisioner.HasSeatForAccount([new SeatInfo { AccountName = "Player" }], "player"));
-        Assert.False(AutoStartProvisioner.HasSeatForAccount([], "player"));
+        Assert.True(AutoStartProvisioner.HasRunningSeatForAccount(
+            [new SeatInfo { AccountName = "Player", Status = SeatStatus.Ready }], "player"));
+        Assert.False(AutoStartProvisioner.HasRunningSeatForAccount([], "player"));
+    }
+
+    [Theory]
+    [InlineData(SeatStatus.Error)]
+    [InlineData(SeatStatus.Idle)]
+    public void SavedSeatThatDidNotResumeIsRetriedInsteadOfBlockingItsOwnAutoStart(SeatStatus status)
+    {
+        Assert.False(AutoStartProvisioner.HasRunningSeatForAccount(
+            [new SeatInfo { AccountName = "Player", Status = status }], "player"));
     }
 }

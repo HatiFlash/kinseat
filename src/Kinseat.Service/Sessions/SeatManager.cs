@@ -59,6 +59,9 @@ public sealed class SeatManager
     /// out twice. Automatic retries tear such seats down routinely (issue #87), so this matters.
     /// </summary>
     private readonly ConcurrentDictionary<Guid, byte> _failedProvisions = new();
+
+    /// <summary>Apollo log each seat was last searched in, and its size then.</summary>
+    private readonly ConcurrentDictionary<Guid, (string Path, long Length)> _scannedLogs = new();
     private readonly ILogger<SeatManager> _logger;
     private readonly MultiSeatOptions _options;
     private readonly AccountManager _accounts;
@@ -510,8 +513,126 @@ public sealed class SeatManager
     /// <summary>
     /// Full seat provisioning pipeline.
     /// </summary>
+    /// <remarks>
+    /// An account whose seat is already registered but not running (Idle after a restart, or in
+    /// Error) gets that same seat back, with the requested settings. Creating a second entry
+    /// would leave two seats for one account, and would lose the port its players are paired to.
+    /// </remarks>
     public Task<SeatInfo> ProvisionSeatAsync(SeatRequest request, CancellationToken ct) =>
-        ProvisionSeatAsync(request, ct, restored: null);
+        FindDormantSeat(_seats.Values, request.AccountName) is { } dormant
+            ? RelaunchSeatAsync(dormant.Id, ct, request)
+            : ProvisionSeatAsync(request, ct, restored: null);
+
+    internal static SeatInfo? FindDormantSeat(IEnumerable<SeatInfo> seats, string accountName) =>
+        seats.FirstOrDefault(s => IsDormant(s.Status)
+            && string.Equals(s.AccountName, accountName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Registered, but with nothing running that a relaunch would interrupt.</summary>
+    internal static bool IsDormant(SeatStatus status) => status is SeatStatus.Idle or SeatStatus.Error;
+
+    /// <summary>
+    /// Bring an Idle or Error seat back to Ready, keeping its id, its port and its paired
+    /// devices. A Windows session that still belongs to the seat is reused, never logged off:
+    /// the player may have a game open in it.
+    /// </summary>
+    public async Task<SeatInfo> RelaunchSeatAsync(Guid seatId, CancellationToken ct, SeatRequest? settings = null)
+    {
+        if (settings?.ScaleFactor is { } scale && !RdpGeometry.IsAllowedScaleFactor(scale))
+            throw new ArgumentException(RdpGeometry.ScaleFactorError(scale));
+        if (GetSeat(seatId) is null)
+            throw new SeatNotFoundException();
+
+        SeatInfo? seat;
+        using (await _lifecycleGate.AcquireAsync(seatId, ct))
+        {
+            seat = LiveSeatAfterGate(seatId, "relaunch") ?? throw new SeatNotFoundException();
+            lock (_accountOwnershipLock)
+            {
+                if (!IsDormant(seat.Status))
+                    throw new ResourceConflictException($"Seat is already in {seat.Status} state.");
+                if (AccountNameHasLiveSeat(_seats.Values, seat.AccountName))
+                    throw new ResourceConflictException(
+                        $"Account '{seat.AccountName}' already has a running seat.");
+                if (ActiveSeatCount >= _options.MaxSeats)
+                    throw new CapacityExhaustedException($"Maximum seat count ({_options.MaxSeats}) reached.");
+                // Claims the account and one place in the limit, before anything slow.
+                seat.TransitionTo(SeatStatus.Provisioning, _logger);
+            }
+
+            if (settings is not null)
+            {
+                ApplyRequest(seat, settings);
+                if (_presets?.GetByAccount(seat.AccountName) is { } preset) seat.Lightening = preset.Lightening;
+            }
+            seat.ErrorMessage = null;
+            seat.ProvisioningStep = "Session";
+
+            if (_failedProvisions.TryRemove(seatId, out _))
+            {
+                // The failure path already released everything, this seat's port included.
+                if (!_portAllocator.TryReserve(seat.PortBase))
+                {
+                    try { seat.PortBase = _portAllocator.Allocate(); }
+                    catch
+                    {
+                        _failedProvisions[seatId] = 0;
+                        seat.TransitionTo(SeatStatus.Error, _logger);
+                        throw;
+                    }
+                }
+            }
+            else
+            {
+                await ReleaseSeatResourcesAsync(seat, CancellationToken.None);
+                // Kills the seat's own mstsc when its session is gone, and nothing else.
+                if (SessionVerdictFor(seat) == SessionLauncher.SessionVerdict.Gone)
+                    try { _sessionLauncher.DisconnectSession(seat.SessionId); } catch { /* best effort */ }
+            }
+            seat.SessionId = -1;
+            seat.DisplayDevicePath = null; // belonged to the previous Apollo
+        }
+
+        _logger.LogInformation("Seat {Id} ({Account}): relaunching on port {Port}",
+            seat.Id, seat.AccountName, seat.PortBase);
+        try
+        {
+            await ProvisionSeatAsync(new SeatRequest
+            {
+                AccountName = seat.AccountName, DisplayName = seat.DisplayName,
+                Width = seat.Width, Height = seat.Height, Fps = seat.Fps,
+                LaunchApp = seat.LaunchApp, NvencPreset = seat.NvencPreset,
+                GraphicsProfile = seat.GraphicsProfile, VramBudgetMb = seat.VramBudgetMb,
+                Lightening = seat.Lightening, ScaleFactor = seat.ScaleFactorOverride,
+                AutoStart = seat.AutoStart
+            }, ct, seat);
+        }
+        catch (Exception ex) when (seat.Status == SeatStatus.Provisioning)
+        {
+            // Refused before the pipeline started (missing account, busy gate): its own failure
+            // path did not run, so the seat still holds its port and stays relaunchable.
+            seat.TransitionTo(SeatStatus.Error, _logger);
+            seat.ErrorMessage = ex.Message;
+            await BroadcastState(seat);
+            throw;
+        }
+        return GetSeat(seatId) ?? throw new SeatNotFoundException();
+    }
+
+    /// <summary>Settings of a new request, on the seat that already exists for that account.</summary>
+    internal static void ApplyRequest(SeatInfo seat, SeatRequest request)
+    {
+        seat.DisplayName = request.DisplayName ?? seat.DisplayName;
+        seat.LaunchApp = request.LaunchApp ?? seat.LaunchApp;
+        seat.Width = request.Width;
+        seat.Height = request.Height;
+        seat.Fps = request.Fps;
+        seat.NvencPreset = request.NvencPreset;
+        seat.GraphicsProfile = request.GraphicsProfile;
+        seat.VramBudgetMb = request.VramBudgetMb;
+        seat.Lightening = request.Lightening;
+        seat.ScaleFactorOverride = request.ScaleFactor;
+        seat.AutoStart = request.AutoStart ?? seat.AutoStart;
+    }
 
     private async Task<SeatInfo> ProvisionSeatAsync(
         SeatRequest request, CancellationToken ct, SeatInfo? restored)
@@ -565,8 +686,6 @@ public sealed class SeatManager
         seat.Status = SeatStatus.Provisioning;
         if (restored is null && _presets?.GetByAccount(seat.AccountName) is { } existingPreset)
             seat.Lightening = existingPreset.Lightening;
-        if (restored is not null)
-            ApplySavedGraphics(seat, _presets?.GetByAccount(seat.AccountName));
         seat.ProvisioningStep = "Session";
 
         // Warn when the requested fps cannot actually be reached: a seat streams its RDP
@@ -1076,17 +1195,7 @@ public sealed class SeatManager
 
     private async Task TeardownSeatInternalAsync(SeatInfo seat, CancellationToken ct)
     {
-        // Reverse order of provisioning — each step is best-effort
-        try { _onConnectApps.Forget(seat.Id); } catch { /* best effort */ }
-        try { _inputHookManager.Uninstall(); } catch { /* best effort */ }
-        try { _hidHide.UncloakForSession(seat); } catch { /* best effort */ }
-        try { UnassignControllersForSeat(seat.Id); } catch { /* best effort */ }
-        try { _controllerManager.DestroyController(seat); } catch { /* best effort */ }
-        try { _apolloManager.Stop(seat); } catch { /* best effort */ }
-        try { _apolloManager.ClearStoppedByUser(seat.Id); } catch { /* best effort */ }
-        try { _audioRouter.ReleaseCable(seat); } catch { /* best effort */ }
-        try { await _firewall.ClosePortsAsync(seat, ct); } catch { /* best effort */ }
-        try { await _displayManager.DestroyDisplayAsync(seat, ct); } catch { /* best effort */ }
+        await ReleaseSeatResourcesAsync(seat, ct);
         if (MayReleaseSession(SessionVerdictFor(seat)))
         {
             try { _sessionLauncher.DisconnectSession(seat.SessionId); } catch { /* best effort */ }
@@ -1103,6 +1212,23 @@ public sealed class SeatManager
 
         // Clean up per-seat Apollo config directory
         try { _configBuilder.CleanupConfig(seat.AccountName, _options.ApolloConfigDir); } catch { /* best effort */ }
+    }
+
+    /// <summary>Everything a seat holds except its Windows session, its port and its Apollo files.</summary>
+    private async Task ReleaseSeatResourcesAsync(SeatInfo seat, CancellationToken ct)
+    {
+        // Reverse order of provisioning — each step is best-effort
+        try { _onConnectApps.Forget(seat.Id); } catch { /* best effort */ }
+        _scannedLogs.TryRemove(seat.Id, out _);
+        try { _inputHookManager.Uninstall(); } catch { /* best effort */ }
+        try { _hidHide.UncloakForSession(seat); } catch { /* best effort */ }
+        try { UnassignControllersForSeat(seat.Id); } catch { /* best effort */ }
+        try { _controllerManager.DestroyController(seat); } catch { /* best effort */ }
+        try { _apolloManager.Stop(seat); } catch { /* best effort */ }
+        try { _apolloManager.ClearStoppedByUser(seat.Id); } catch { /* best effort */ }
+        try { _audioRouter.ReleaseCable(seat); } catch { /* best effort */ }
+        try { await _firewall.ClosePortsAsync(seat, ct); } catch { /* best effort */ }
+        try { await _displayManager.DestroyDisplayAsync(seat, ct); } catch { /* best effort */ }
     }
 
     /// <summary>
@@ -1282,7 +1408,14 @@ public sealed class SeatManager
         try
         {
             var logPath = _apolloManager.GetLogPath(seat.AccountName, _options.ApolloConfigDir);
-            if (!File.Exists(logPath)) return false;
+            var file = new FileInfo(logPath);
+            if (!file.Exists) return false;
+
+            // Runs every health check for as long as the display is unknown, which on most hosts is
+            // always. An unchanged log cannot hold a new answer, and the log can reach many MB.
+            var seen = (file.FullName, file.Length);
+            if (_scannedLogs.TryGetValue(seat.Id, out var scanned) && scanned == seen) return false;
+            _scannedLogs[seat.Id] = seen;
 
             // Apollo holds the log open, so share read AND write.
             using var fs = new FileStream(

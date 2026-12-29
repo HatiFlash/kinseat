@@ -39,6 +39,7 @@ public sealed class ClientResolutionFollower
     /// size, or one clamped by Windows — would cause an endless reconnect loop.
     /// </summary>
     private readonly ConcurrentDictionary<Guid, RequestedMode> _applied = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (string Path, long Length)> _scanned = new();
 
     public ClientResolutionFollower(
         SeatManager seats,
@@ -110,7 +111,14 @@ public sealed class ClientResolutionFollower
         try
         {
             var logPath = _apollo.GetLogPath(seat.AccountName, _options.ApolloConfigDir);
-            if (!File.Exists(logPath)) return false;
+            var file = new FileInfo(logPath);
+            if (!file.Exists) return false;
+
+            // The request is only ever read from this log, and each request is acted on once: an
+            // unchanged log has nothing new to say, so do not read it whole on every health check.
+            var seen = (file.FullName, file.Length);
+            if (_scanned.TryGetValue(seat.Id, out var scanned) && scanned == seen) return false;
+            _scanned[seat.Id] = seen;
 
             string text;
             // Apollo holds the log open, so share read AND write.

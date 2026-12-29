@@ -45,12 +45,12 @@ public sealed class AutoStartProvisioner
     /// <summary>
     /// Provision the preset's seat, retrying as described above. Returns the seat, or null once
     /// every attempt has failed. The last failed seat stays registered in Error so the dashboard
-    /// shows why; earlier failed attempts are removed before the next one.
+    /// shows why; each new attempt relaunches that same seat.
     /// </summary>
     /// <param name="trigger">Why this runs, for the log ("service startup", "resume", ...).</param>
     public Task<SeatInfo?> ProvisionAsync(SeatPreset preset, string trigger, CancellationToken ct)
     {
-        if (HasSeatForAccount(_seatManager.GetAllSeats(), preset.AccountName))
+        if (HasRunningSeatForAccount(_seatManager.GetAllSeats(), preset.AccountName))
         {
             _logger.LogDebug("Auto-start ({Trigger}): skipping preset for '{Account}' — seat already exists",
                 trigger, preset.AccountName);
@@ -59,30 +59,16 @@ public sealed class AutoStartProvisioner
         return ProvisionWithRetryAsync(
             preset, trigger,
             provision: (request, c) => _seatManager.ProvisionSeatAsync(request, c),
-            discardFailedAttempt: DiscardFailedAttemptAsync,
+            // Nothing to discard: the next attempt relaunches the same seat, on the same port.
+            discardFailedAttempt: (_, _) => Task.CompletedTask,
             delay: _delay,
             _logger, ct);
     }
 
-    internal static bool HasSeatForAccount(IEnumerable<SeatInfo> seats, string accountName) =>
-        seats.Any(seat => string.Equals(seat.AccountName, accountName, StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>
-    /// Remove the Error entry a failed attempt left for this account, so the next attempt does
-    /// not leave a second one beside it. Its resources were released when it failed, and
-    /// teardown knows not to release them again.
-    /// </summary>
-    private async Task DiscardFailedAttemptAsync(string accountName, CancellationToken ct)
-    {
-        foreach (var seat in _seatManager.GetAllSeats())
-        {
-            if (seat.Status == SeatStatus.Error
-                && string.Equals(seat.AccountName, accountName, StringComparison.OrdinalIgnoreCase))
-            {
-                await _seatManager.TeardownSeatAsync(seat.Id, ct);
-            }
-        }
-    }
+    /// <summary>A seat that is Idle or in Error does not count: provisioning brings that one back.</summary>
+    internal static bool HasRunningSeatForAccount(IEnumerable<SeatInfo> seats, string accountName) =>
+        seats.Any(seat => !SeatManager.IsDormant(seat.Status)
+            && string.Equals(seat.AccountName, accountName, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The retry loop, with its effects passed in so it can be tested without Windows. A
