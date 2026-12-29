@@ -10,6 +10,15 @@ internal sealed class BackgroundValue<T>(Func<T?> read, TimeSpan interval) where
     private long _nextAt = long.MinValue;
     private int _reading;
 
+    /// <summary>The last reading; waits for one only when none has ever succeeded.</summary>
+    public T? GetOrRead()
+    {
+        if (Get() is { } known) return known;
+        var value = read();
+        if (value is not null) _last = value;
+        return value;
+    }
+
     public T? Get()
     {
         if (Environment.TickCount64 >= Interlocked.Read(ref _nextAt)

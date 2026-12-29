@@ -36,6 +36,9 @@ public sealed class GpuMonitor
         return _wmi.Get();
     }
 
+    /// <summary>For a decision that depends on the card: waits for the first reading.</summary>
+    public GpuInfo? QueryForDecision() => TryQueryNvml() ?? _wmi.GetOrRead();
+
     // ═══════════════════════════════════════════════════════════════════
     //  NVML — NVIDIA Management Library
     // ═══════════════════════════════════════════════════════════════════

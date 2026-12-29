@@ -607,7 +607,7 @@ public sealed class AdminPipeServer(
                                     if (!SeatManager.IsDormant(seat.Status))
                                         throw new AdminFault("conflict", "La place est déjà démarrée");
                                     using var starting = await gpuBudget.AcquireMutationAsync(ct);
-                                    gpuBudget.RequireFits(seats.GetAllSeats(), seat.VramBudgetMb, seatId);
+                                    gpuBudget.RequireRestartFits(seats.GetAllSeats(), seat);
                                     await seats.RelaunchSeatAsync(seatId, ct);
                                     return new { ok = true };
                                 }

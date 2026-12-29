@@ -97,6 +97,15 @@ public sealed class GpuBudgetService
 
     private static bool Allocated(SeatInfo seat) => seat.Status is not (SeatStatus.Error or SeatStatus.Idle or SeatStatus.TearingDown);
 
+    /// <summary>
+    /// Same check for a seat that already exists. When the card's memory cannot be read there is
+    /// nothing to compare with, and refusing would lock out a seat that worked until now.
+    /// </summary>
+    public void RequireRestartFits(IReadOnlyCollection<SeatInfo> seats, SeatInfo seat)
+    {
+        if (ReadCapacity().TotalMb > 0) RequireFits(seats, seat.VramBudgetMb, seat.Id);
+    }
+
     public void RequireFits(IReadOnlyCollection<SeatInfo> seats, int requestedMb, Guid? replacing = null)
     {
         var (_, total) = ReadCapacity();
@@ -132,7 +141,7 @@ public sealed class GpuBudgetService
 
     private static (string Name, long TotalMb) Capacity(GpuMonitor monitor)
     {
-        var info = monitor.Query();
+        var info = monitor.QueryForDecision();
         if (info is null) return (string.Empty, 0);
         if (info.VramTotalMb > 0 && (info.VramTotalMb > 4095 || info.Name.StartsWith("NVIDIA", StringComparison.OrdinalIgnoreCase)))
             return (info.Name, info.VramTotalMb);
