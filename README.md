@@ -4,7 +4,7 @@
 
 Kinseat transforme un PC Windows puissant en console partagée pour la famille ou la maison : chaque joueur reçoit sa propre **place**, c'est-à-dire une session Windows à lui, avec son écran virtuel, son son, sa manette et ses jeux. Il y joue depuis un autre appareil (PC portable, mini-PC Windows x64/ARM64, Linux ou Mac) grâce au streaming, pendant que la personne assise devant le PC continue de l'utiliser normalement.
 
-> Version du code : **0.3.25** (places qui se ferment et redémarrent sans perdre leurs appareils, Hôte plus réactif, Client plus explicite). Les installateurs publiés sont sur la page des [versions (Releases)](https://github.com/HatiFlash/kinseat/releases). Kinseat est testé sur un laboratoire de machines virtuelles et sur un vrai PC familial ; les limites connues sont listées dans chaque note de version (voir [docs/release-notes/0.3.25.md](docs/release-notes/0.3.25.md)).
+> Version du code : **0.3.25** (places qui se ferment et redémarrent sans perdre leurs appareils, mise à jour depuis l'application, Hôte plus réactif, Client plus explicite). Les installateurs publiés sont sur la page des [versions (Releases)](https://github.com/HatiFlash/kinseat/releases). Kinseat est testé sur un laboratoire de machines virtuelles et sur un vrai PC familial ; les limites connues sont listées dans chaque note de version (voir [docs/release-notes/0.3.25.md](docs/release-notes/0.3.25.md)).
 
 ![Vue d'ensemble : console de contrôle des places et inspecteur en direct](docs/images/0.3.23/host-overview-1280x800.png)
 *Kinseat Hôte : mini-dock d'icônes, vue d'ensemble avec inspecteur en direct et courbes CPU, GPU et encodeur. (Captures prises en mode démonstration, données fictives.)*
@@ -100,7 +100,7 @@ Téléchargez les installateurs depuis la page des [versions (Releases)](https:/
 | `kinseat-client_<version>_amd64.deb` / `_linux-x64.tar.gz` | **Client** — Linux x64 (Debian 12 / Ubuntu 22.04 et plus récents, ou portable) | utilisateur normal |
 | `Kinseat-Client-<version>-macos-arm64.tar.gz` / `-x64.tar.gz` | **Client** — macOS Apple Silicon & Intel (`.app`) | utilisateur normal |
 
-Vérifiez les fichiers avec `SHA256SUMS`, publié avec chaque version. Pour mettre à jour, installez la nouvelle version par-dessus l'ancienne, sans désinstaller d'abord.
+Vérifiez les fichiers avec `SHA256SUMS`, publié avec chaque version. Pour mettre à jour depuis la 0.3.24 ou une version antérieure, installez la nouvelle version par-dessus l'ancienne, sans désinstaller d'abord. À partir de la 0.3.25, Kinseat cherche les nouvelles versions à chaque ouverture et propose un bouton **Mettre à jour** dans Paramètres (Hôte et Client, sous Windows).
 
 ### Configuration recommandée pour le PC hôte
 
