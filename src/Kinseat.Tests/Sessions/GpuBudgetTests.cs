@@ -13,6 +13,17 @@ public sealed class GpuBudgetTests
     private static readonly string SeatId = Guid.NewGuid().ToString();
 
     [Fact]
+    public void AnExistingSeatIsNotLockedOutByAnUnreadableCard()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
+        var seat = new SeatInfo { Id = Guid.NewGuid(), AccountName = "a", Status = SeatStatus.Idle, VramBudgetMb = 4096 };
+
+        new GpuBudgetService(() => ("", 0), _ => null, path).RequireRestartFits([seat], seat);
+        Assert.Throws<MultiSeat.Service.Ipc.AdminFault>(() =>
+            new GpuBudgetService(() => ("Test GPU", 4096), _ => null, path).RequireRestartFits([seat], seat));
+    }
+
+    [Fact]
     public void CapacityRejectsAndReportsAvailableMb()
     {
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "gpu.json");

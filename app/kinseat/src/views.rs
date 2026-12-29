@@ -2,7 +2,7 @@ use crate::notice::TimedNotice;
 use crate::session::Command;
 use crate::theme as t;
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind};
-use kinseat_ipc::{Health, NoticePhase, Seat};
+use kinseat_ipc::{NoticePhase, Seat};
 use std::collections::HashMap;
 
 pub enum DeviceIntent {
