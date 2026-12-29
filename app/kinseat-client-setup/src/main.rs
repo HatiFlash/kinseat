@@ -53,6 +53,7 @@ struct Setup {
     erase: bool,
     firewall: bool,
     /// Lancé par « Mettre à jour » : garde les raccourcis tels quels, puis rouvre le Client.
+    #[cfg_attr(not(windows), allow(dead_code))]
     update: bool,
     notice: Option<String>,
     screenshot: Option<PathBuf>,
@@ -99,7 +100,8 @@ impl Setup {
                 ctx.set_fonts(fonts);
             }
         }
-        Self {
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut setup = Self {
             screen: if update { Screen::Installation } else { screen },
             demo,
             uninstall,
@@ -113,11 +115,17 @@ impl Setup {
             screenshot,
             requested: false,
             frames: 0,
-            pending: update,
+            pending: false,
             #[cfg(windows)]
             install_rx: None,
             error: None,
+        };
+        #[cfg(windows)]
+        if update {
+            // Sans attendre l'affichage : la fenêtre peut être masquée.
+            setup.start_perform(ctx.clone());
         }
+        setup
     }
     fn label(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
         ui.label(RichText::new(text).size(size).color(color));
@@ -162,15 +170,14 @@ impl Setup {
                     Ok(())
                 }
             });
+            // Une fenêtre masquée n'est plus redessinée : rouvrir le Client d'ici.
+            if update && result.is_ok() {
+                open_client();
+                std::process::exit(0);
+            }
             let _ = tx.send((result, notice));
             ctx.request_repaint();
         });
-    }
-    #[cfg(windows)]
-    fn open_client(&self) {
-        if let Ok(p) = windows::paths() {
-            let _ = std::process::Command::new(p.client).spawn();
-        }
     }
     fn capture(&mut self, ctx: &egui::Context) {
         let Some(path) = &self.screenshot else { return };
@@ -213,10 +220,6 @@ impl eframe::App for Setup {
                     self.notice = notice;
                     self.install_rx = None;
                     self.screen = Screen::Fin;
-                    if self.update && self.error.is_none() {
-                        self.open_client();
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
                 } else {
                     ctx.request_repaint_after(std::time::Duration::from_millis(80));
                 }
@@ -297,12 +300,18 @@ impl eframe::App for Setup {
                 if self.screen == Screen::Options && Self::button(ui, if self.uninstall { "Désinstaller" } else { "Installer" }, true) { self.screen = Screen::Installation; self.pending = true; }
                 if self.screen == Screen::Installation && self.demo && Self::button(ui, "Terminer", true) { self.screen = Screen::Fin; }
                 if self.screen == Screen::Fin && Self::button(ui, "Fermer", true) {
-                    #[cfg(windows)] if !self.demo && !self.uninstall && self.launch && self.error.is_none() { self.open_client(); }
+                    #[cfg(windows)] if !self.demo && !self.uninstall && self.launch && self.error.is_none() { open_client(); }
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
         });
         self.capture(ctx);
+    }
+}
+#[cfg(windows)]
+fn open_client() {
+    if let Ok(p) = windows::paths() {
+        let _ = std::process::Command::new(p.client).spawn();
     }
 }
 fn main() -> eframe::Result {

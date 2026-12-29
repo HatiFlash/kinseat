@@ -310,6 +310,7 @@ impl Updater {
                 );
             })
             .and_then(|(path, hash)| launch(&path, &hash));
+            let launched = result.is_ok();
             publish(
                 &state,
                 &wake,
@@ -318,6 +319,12 @@ impl Updater {
                     Err(e) => State::Failed(e),
                 },
             );
+            if launched {
+                // L'application se ferme d'elle-même ; une fenêtre réduite n'est plus redessinée
+                // et bloquerait l'installateur.
+                std::thread::sleep(Duration::from_secs(4));
+                std::process::exit(0);
+            }
         });
     }
 }

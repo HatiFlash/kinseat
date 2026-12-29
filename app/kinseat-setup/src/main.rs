@@ -263,8 +263,16 @@ impl Setup {
         let tx = self.done_tx.clone();
         let ctx = ctx.clone();
         let uninstall = self.uninstall;
+        #[cfg(windows)]
+        let reopen = self.update && self.error.is_none();
         std::thread::spawn(move || {
             let result = backend::elevate(&file, &progress, &log, uninstall);
+            // Une fenêtre masquée ou réduite n'est plus redessinée : rouvrir l'application d'ici.
+            #[cfg(windows)]
+            if reopen && result.is_ok() {
+                let _ = std::process::Command::new(installed_app()).spawn();
+                std::process::exit(0);
+            }
             let _ = tx.send(result);
             ctx.request_repaint();
         });
@@ -607,10 +615,6 @@ impl eframe::App for Setup {
         }
         if let Ok(notice) = self.tasks_rx.try_recv() {
             self.tasks_notice = notice;
-            if self.update && self.error.is_none() {
-                self.open_installed_app();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
         }
         egui::SidePanel::left("rail")
             .exact_width(210.)
