@@ -52,6 +52,8 @@ struct Setup {
     launch: bool,
     erase: bool,
     firewall: bool,
+    /// Lancé par « Mettre à jour » : garde les raccourcis tels quels, puis rouvre le Client.
+    update: bool,
     notice: Option<String>,
     screenshot: Option<PathBuf>,
     requested: bool,
@@ -66,6 +68,7 @@ impl Setup {
         screen: Screen,
         demo: bool,
         uninstall: bool,
+        update: bool,
         screenshot: Option<PathBuf>,
         ctx: &egui::Context,
     ) -> Self {
@@ -97,9 +100,10 @@ impl Setup {
             }
         }
         Self {
-            screen,
+            screen: if update { Screen::Installation } else { screen },
             demo,
             uninstall,
+            update,
             desktop: false,
             menu: true,
             launch: true,
@@ -109,7 +113,7 @@ impl Setup {
             screenshot,
             requested: false,
             frames: 0,
-            pending: false,
+            pending: update,
             #[cfg(windows)]
             install_rx: None,
             error: None,
@@ -138,6 +142,7 @@ impl Setup {
         let desktop = self.desktop;
         let menu = self.menu;
         let firewall = self.firewall;
+        let update = self.update;
         let (tx, rx) = std::sync::mpsc::channel();
         self.install_rx = Some(rx);
         std::thread::spawn(move || {
@@ -145,6 +150,8 @@ impl Setup {
             let result = windows::paths().and_then(|p| {
                 if uninstall {
                     windows::uninstall(&p, erase)
+                } else if update {
+                    windows::update(&p)
                 } else {
                     windows::install(&p, desktop, menu)?;
                     if firewall {
@@ -158,6 +165,12 @@ impl Setup {
             let _ = tx.send((result, notice));
             ctx.request_repaint();
         });
+    }
+    #[cfg(windows)]
+    fn open_client(&self) {
+        if let Ok(p) = windows::paths() {
+            let _ = std::process::Command::new(p.client).spawn();
+        }
     }
     fn capture(&mut self, ctx: &egui::Context) {
         let Some(path) = &self.screenshot else { return };
@@ -200,6 +213,10 @@ impl eframe::App for Setup {
                     self.notice = notice;
                     self.install_rx = None;
                     self.screen = Screen::Fin;
+                    if self.update && self.error.is_none() {
+                        self.open_client();
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
                 } else {
                     ctx.request_repaint_after(std::time::Duration::from_millis(80));
                 }
@@ -280,7 +297,7 @@ impl eframe::App for Setup {
                 if self.screen == Screen::Options && Self::button(ui, if self.uninstall { "Désinstaller" } else { "Installer" }, true) { self.screen = Screen::Installation; self.pending = true; }
                 if self.screen == Screen::Installation && self.demo && Self::button(ui, "Terminer", true) { self.screen = Screen::Fin; }
                 if self.screen == Screen::Fin && Self::button(ui, "Fermer", true) {
-                    #[cfg(windows)] if !self.demo && !self.uninstall && self.launch && self.error.is_none() { if let Ok(p) = windows::paths() { let _ = std::process::Command::new(p.client).spawn(); } }
+                    #[cfg(windows)] if !self.demo && !self.uninstall && self.launch && self.error.is_none() { self.open_client(); }
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
@@ -292,6 +309,7 @@ fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
     let (mut screen, mut demo, mut uninstall, mut screenshot) =
         (Screen::Bienvenue, false, false, None);
+    let mut update = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--demo-screen" => {
@@ -308,6 +326,7 @@ fn main() -> eframe::Result {
                 })))
             }
             "--uninstall" => uninstall = true,
+            "--update" => update = true,
             "--firewall" | "--erase-settings" => {}
             // Installation/désinstallation sans fenêtre (déploiement scripté) ; code de sortie 0 si réussi.
             "--silent" => {
@@ -373,6 +392,7 @@ fn main() -> eframe::Result {
                 screen,
                 demo,
                 uninstall,
+                update,
                 screenshot.clone(),
                 &cc.egui_ctx,
             )))

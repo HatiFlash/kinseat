@@ -12,6 +12,8 @@ pub struct Preferences {
     pub default_profile: String,
     pub reserve_mb: u64,
     pub dismissed_logon_tasks: Vec<String>,
+    /// Chercher une nouvelle version à chaque ouverture.
+    pub check_updates: bool,
 }
 
 impl Default for Preferences {
@@ -21,6 +23,7 @@ impl Default for Preferences {
             default_profile: "Balanced".into(),
             reserve_mb: 2048,
             dismissed_logon_tasks: Vec::new(),
+            check_updates: true,
         }
     }
 }
@@ -108,6 +111,7 @@ mod tests {
                 .as_nanos()
         ));
         let value = Preferences {
+            check_updates: false,
             reduced_motion: true,
             default_profile: "Quality".into(),
             reserve_mb: 4096,

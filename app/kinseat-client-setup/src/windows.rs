@@ -9,6 +9,8 @@ use std::{
     process::Command,
 };
 
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
 pub fn paths() -> Result<Paths, String> {
     let var = |name| {
         env::var_os(name)
@@ -194,6 +196,23 @@ pub fn install(p: &Paths, desktop: bool, menu: bool) -> Result<(), String> {
     log(p, "Installation terminée");
     Ok(())
 }
+/// Mise à jour demandée par le Client lui-même : attend qu'il soit fermé, puis réinstalle en
+/// gardant les raccourcis choisis à l'installation. Aucun accord administrateur n'est nécessaire,
+/// les règles de pare-feu visent les mêmes programmes.
+pub fn update(p: &Paths) -> Result<(), String> {
+    let (desktop, menu) = (p.desktop_link.exists(), p.menu_link.exists());
+    let mut result = install(p, desktop, menu);
+    for _ in 0..20 {
+        match &result {
+            Err(e) if e.starts_with("Fermez Kinseat Client") => {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                result = install(p, desktop, menu);
+            }
+            _ => break,
+        }
+    }
+    result
+}
 /// Extrait le moteur Moonlight fourni (s'il est embarqué) dans `moonlight\`.
 fn install_engine(p: &Paths) -> Result<(), String> {
     let Some(bytes) = ENGINE_ZIP else {
@@ -260,6 +279,11 @@ pub fn uninstall(p: &Paths, erase_settings: bool) -> Result<(), String> {
         }
     }
     remove_firewall(p);
+    // Lancement avec Windows, s'il avait été activé dans Paramètres.
+    let _ = run(
+        "reg.exe",
+        &["delete", RUN_KEY, "/v", "Kinseat Client", "/f"],
+    );
     run("reg.exe", &["delete", UNINSTALL_KEY, "/f"])?;
     log(p, "Désinstallation terminée");
     schedule_self_removal(p);

@@ -13,6 +13,7 @@ mod stream_panel;
 #[cfg(windows)]
 mod stream_windows;
 mod theme;
+mod updates;
 
 use device::Device;
 use egui::{pos2, vec2, Align2, Color32, Key, RichText, Sense, Stroke, StrokeKind};
@@ -118,6 +119,7 @@ const CATEGORIES: [&str; 8] = [
     "Compte & PC",
 ];
 struct Client {
+    updates: updates::Panel,
     screen: Screen,
     return_to: Screen,
     category: usize,
@@ -1037,6 +1039,8 @@ impl Client {
         demo: bool,
         ctx: &egui::Context,
     ) -> Self {
+        // Démonstrations et captures : aucune recherche de version sur Internet.
+        let offline = demo || screenshot.is_some();
         t::install(ctx);
         let (found_tx, found) = std::sync::mpsc::channel();
         if !demo {
@@ -1091,6 +1095,7 @@ impl Client {
             addresses: Vec::new(),
             link: link::Watcher::default(),
             unsaved_since: None,
+            updates: updates::Panel::new(ctx, offline),
             engine_seen: None,
             manual_entry: false,
             manual_modal: t::AnimatedModal::new(),
@@ -1634,7 +1639,8 @@ impl Client {
             });
     }
 
-    pub(crate) fn top_bar(&self, ctx: &egui::Context) {
+    pub(crate) fn top_bar(&mut self, ctx: &egui::Context) {
+        let mut open_settings = false;
         egui::TopBottomPanel::top("topbar")
             .exact_height(44.0)
             .resizable(false)
@@ -1666,9 +1672,17 @@ impl Client {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(20.0);
                         ui.label(t::mono("F11 : plein écran", 11.5, t::FAINT));
+                        ui.add_space(12.0);
+                        if self.updates.badge(ui) {
+                            open_settings = true;
+                        }
                     });
                 });
             });
+        if open_settings && matches!(self.screen, Screen::Home | Screen::Search) {
+            self.return_to = self.screen;
+            self.screen = Screen::Settings;
+        }
     }
 
     pub(crate) fn show_manual_modal(&mut self, ctx: &egui::Context) {

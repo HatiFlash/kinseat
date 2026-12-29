@@ -121,6 +121,8 @@ struct Setup {
     tasks_rx: Receiver<Option<String>>,
     tasks_notice: Option<String>,
     open_app: bool,
+    /// Lancé par « Mettre à jour » : installe sans rien redemander, puis rouvre l'application.
+    update: bool,
     progress_file: Option<PathBuf>,
     log_file: Option<PathBuf>,
     uninstall: bool,
@@ -135,6 +137,7 @@ impl Setup {
         step: usize,
         demo: bool,
         uninstall: bool,
+        update: bool,
         screenshot: Option<PathBuf>,
     ) -> Self {
         cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
@@ -165,7 +168,7 @@ impl Setup {
         let (tx, rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
         let (tasks_tx, tasks_rx) = mpsc::channel();
-        Self {
+        let mut setup = Self {
             step,
             pending: false,
             checks: None,
@@ -180,6 +183,7 @@ impl Setup {
             tasks_rx,
             tasks_notice: None,
             open_app: true,
+            update,
             progress_file: None,
             log_file: None,
             uninstall,
@@ -187,7 +191,21 @@ impl Setup {
             screenshot,
             frames: 0,
             requested: false,
+        };
+        if update {
+            setup.step = 4;
+            if let Err(e) = setup.start(&cc.egui_ctx) {
+                setup.error = Some(e);
+                setup.step = 5;
+            }
         }
+        setup
+    }
+    fn open_installed_app(&self) {
+        #[cfg(windows)]
+        let _ = std::process::Command::new(installed_app())
+            .args(launch_arguments(self.open_app, self.tasks_notice.is_some()))
+            .spawn();
     }
     fn label(ui: &mut egui::Ui, text: impl Into<String>, size: f32, color: Color32) {
         ui.label(RichText::new(text.into()).size(size).color(color));
@@ -523,12 +541,9 @@ impl Setup {
                 self.step = 5
             }
             if self.step == 5 && Self::button(ui, "Fermer", true) {
-                #[cfg(windows)]
+                // Setup non élevé : l'application s'ouvre avec les droits normaux de l'utilisateur.
                 if !self.demo && !self.uninstall && self.error.is_none() && self.open_app {
-                    // L'ouverture est facultative : un échec ne change pas le résultat de l'installation.
-                    let _ = std::process::Command::new(installed_app())
-                        .args(launch_arguments(self.open_app, self.tasks_notice.is_some()))
-                        .spawn();
+                    self.open_installed_app();
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -592,6 +607,10 @@ impl eframe::App for Setup {
         }
         if let Ok(notice) = self.tasks_rx.try_recv() {
             self.tasks_notice = notice;
+            if self.update && self.error.is_none() {
+                self.open_installed_app();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
         egui::SidePanel::left("rail")
             .exact_width(210.)
@@ -740,6 +759,7 @@ fn main() -> eframe::Result {
     let mut step = 0;
     let mut demo = false;
     let mut uninstall = false;
+    let mut update = false;
     let mut screenshot = None;
     let mut demo_multisession = false;
     let mut iter = std::env::args().skip(1);
@@ -755,6 +775,7 @@ fn main() -> eframe::Result {
             }
             "--screenshot" => screenshot = iter.next().map(PathBuf::from),
             "--demo-multisession" => demo_multisession = true,
+            "--update" => update = true,
             "--uninstall" => {
                 uninstall = true;
                 step = 3
@@ -786,7 +807,7 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         Box::new(move |cc| {
-            let mut setup = Setup::new(cc, step, demo, uninstall, screenshot.clone());
+            let mut setup = Setup::new(cc, step, demo, uninstall, update, screenshot.clone());
             if demo_multisession {
                 set_multisession(&mut setup.options, true);
             }

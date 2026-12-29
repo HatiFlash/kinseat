@@ -202,6 +202,10 @@ try {
     }
     Emit 'rdp' 'ok' 'Valeurs antérieures restaurées si non modifiées depuis' 50
     if($state.defenderOwned){Remove-MpPreference -ExclusionPath $install}
+    # « Ouvrir Kinseat au démarrage de Windows » : entrée par utilisateur, retirée des sessions chargées.
+    foreach($hive in @(Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-[\d-]+$' })){
+        Remove-ItemProperty -LiteralPath "Registry::HKEY_USERS\$($hive.PSChildName)\Software\Microsoft\Windows\CurrentVersion\Run" -Name 'Kinseat Hôte' -ErrorAction SilentlyContinue
+    }
     # Règles HidHide « !session » posées par le service : elles persistent dans le pilote.
     $hhCli=Join-Path $env:ProgramFiles 'Nefarius Software Solutions\HidHide\x64\HidHideCLI.exe'
     if(Test-Path -LiteralPath $hhCli){

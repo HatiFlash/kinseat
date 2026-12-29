@@ -244,6 +244,9 @@ impl Client {
     }
     pub fn real_update(&mut self, ctx: &egui::Context) {
         self.poll();
+        if self.updates.tick(ctx, self.settings.check_updates) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if self
             .unsaved_since
             .is_some_and(|at| at.elapsed().as_millis() >= 600)
@@ -851,6 +854,13 @@ impl Client {
         let before = self.settings.clone();
         ui.vertical(|ui| {
             self.profile_card(ui);
+            space(ui, 12.0);
+            let streaming = self.stream_started.is_some();
+            card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.updates
+                    .settings(ui, &mut self.settings.check_updates, streaming);
+            });
             space(ui, 12.0);
             card(ui, |ui| {
                 ui.set_width(ui.available_width());

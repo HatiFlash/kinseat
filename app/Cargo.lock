@@ -1606,6 +1606,7 @@ dependencies = [
  "embed-manifest",
  "image",
  "kinseat-ipc",
+ "kinseat-update",
  "rfd",
  "serde",
  "serde_json",
@@ -1634,6 +1635,7 @@ dependencies = [
  "egui",
  "flume",
  "image",
+ "kinseat-update",
  "mdns-sd",
  "rand 0.8.8",
  "serde",
@@ -1688,6 +1690,15 @@ dependencies = [
  "windows-sys 0.61.2",
  "winresource",
  "zip",
+]
+
+[[package]]
+name = "kinseat-update"
+version = "0.3.25"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

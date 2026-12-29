@@ -56,6 +56,8 @@ pub struct Settings {
     pub device_id: String,
     #[serde(default)]
     pub reduced_motion: bool,
+    /// Chercher une nouvelle version à chaque ouverture.
+    pub check_updates: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -108,6 +110,7 @@ impl Default for Settings {
             pin_hash: String::new(),
             device_id: String::new(),
             reduced_motion: false,
+            check_updates: true,
         }
     }
 }

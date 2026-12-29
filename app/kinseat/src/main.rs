@@ -13,6 +13,7 @@ mod overview;
 mod preferences;
 mod session;
 mod theme;
+mod updates;
 mod views;
 
 use kinseat_ipc::{DiagnosticLevel, Health, NoticePhase, PreviewFrame, Seat};
@@ -389,6 +390,7 @@ struct Kinseat {
     desktop_browser_draft: bool,
     pub(crate) selected_seat: Option<String>,
     pub(crate) load_history: LoadHistory,
+    updates: updates::Panel,
 }
 impl Kinseat {
     fn new(
@@ -496,6 +498,7 @@ impl Kinseat {
             graphics_choice: kinseat_ipc::GraphicsChoice::preset(&prefs.default_profile),
             default_profile: prefs.default_profile,
             reduced_motion: prefs.reduced_motion,
+            updates: updates::Panel::new(&cc.egui_ctx, prefs.check_updates, demo),
             reserve_mb: prefs.reserve_mb,
             gpu_reserve_pending: false,
             lightening_report: None,
@@ -1441,6 +1444,7 @@ impl Kinseat {
             default_profile: self.default_profile.clone(),
             reserve_mb: self.reserve_mb,
             dismissed_logon_tasks: self.dismissed_logon_tasks.clone(),
+            check_updates: self.updates.automatic,
         }
     }
     fn save_ui_preferences(&self) {
@@ -1460,6 +1464,13 @@ impl Kinseat {
             self.refresh_rate_pending = true;
             self.dispatch(Command::RefreshRateGet);
         }
+        let playing = self
+            .seats
+            .iter()
+            .filter(|s| s.status == "Streaming")
+            .count();
+        self.updates.settings(ui, playing, self.reduced_motion);
+        ui.add_space(16.0);
         theme::frame().inner_margin(24).show(ui, |ui| {
             ui.set_width(ui.available_width().min(640.0));
             ui.label(theme::title("Diffusion", 19.0));
@@ -3135,6 +3146,7 @@ impl eframe::App for Kinseat {
         if self.notices.iter().any(notice::TimedNotice::active) {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
+        self.updates.tick(ctx);
         self.rail(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::CANVAS).inner_margin(24))
@@ -3142,8 +3154,11 @@ impl eframe::App for Kinseat {
                 theme::page_transition(ui, self.page, self.reduced_motion, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(theme::title(self.page.label(), 21.0));
-                        if self.demo {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if self.updates.badge(ui) {
+                                self.page = Page::Settings;
+                            }
+                            if self.demo {
                                 egui::Frame::new()
                                     .fill(theme::SURFACE)
                                     .corner_radius(6)
@@ -3155,8 +3170,8 @@ impl eframe::App for Kinseat {
                                             theme::ACCENT,
                                         ));
                                     });
-                            });
-                        }
+                            }
+                        });
                     });
                     ui.add_space(24.0);
                     let scroll = egui::ScrollArea::vertical()
@@ -3430,6 +3445,7 @@ struct Launch {
     authorize: bool,
     demo_join: bool,
     logon_tasks: bool,
+    minimized: bool,
 }
 fn options() -> Result<Launch, String> {
     let mut args = std::env::args().skip(1);
@@ -3442,10 +3458,13 @@ fn options() -> Result<Launch, String> {
     let mut authorize = false;
     let mut demo_join = false;
     let mut logon_tasks = false;
+    let mut minimized = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--logon-tasks" => logon_tasks = true,
             "--demo" => demo = true,
+            // Lancement avec Windows : la fenêtre attend dans la barre des tâches.
+            "--minimized" => minimized = true,
             "--authorize" => authorize = true,
             // Capture de la fenêtre « Demande d'accès » avec une demande fictive (implique --demo).
             "--demo-join" => {
@@ -3489,6 +3508,7 @@ fn options() -> Result<Launch, String> {
         authorize,
         demo_join,
         logon_tasks,
+        minimized,
     })
 }
 
@@ -3566,6 +3586,10 @@ fn main() -> eframe::Result {
                 launch.search.clone(),
             );
             // Captures de recette : KINSEAT_DEMO_DIALOG=add-seat|new-member|delete-seat (démo uniquement).
+            if launch.minimized {
+                cc.egui_ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
             if launch.demo_join {
                 app.join.demo_request();
             }

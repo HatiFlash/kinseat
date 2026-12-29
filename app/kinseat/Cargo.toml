@@ -9,6 +9,7 @@ eframe = { version = "=0.32.3", default-features = false, features = ["wgpu", "d
 egui = "=0.32.3"
 wgpu = { version = "=25.0.2", default-features = false, features = ["dx12", "vulkan", "gles", "metal", "wgsl"] }
 kinseat-ipc = { path = "../kinseat-ipc" }
+kinseat-update = { path = "../kinseat-update" }
 serde_json = "=1.0.145"
 serde = "=1.0.228"
 image = { version = "=0.25.9", default-features = false, features = ["png", "jpeg"] }
