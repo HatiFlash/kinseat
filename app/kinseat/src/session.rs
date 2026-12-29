@@ -1,7 +1,9 @@
 use crate::logging;
 use kinseat_ipc::{DiagnosticLevel, Notice, PreviewFrame};
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_MESSAGE: &str = "La session va se terminer. Pense à sauvegarder ta partie.";
@@ -162,14 +164,261 @@ pub enum Event {
     DiagnosticsExport(io::Result<String>),
 }
 
-pub fn start(ctx: egui::Context) -> (Sender<Command>, Receiver<Event>) {
+/// `reduced_rate` : fenêtre réduite, l'état est relevé moins souvent.
+pub fn start(
+    ctx: egui::Context,
+    reduced_rate: Arc<AtomicBool>,
+) -> (Sender<Command>, Receiver<Event>) {
     let (commands, rx) = mpsc::channel();
     let (tx, events) = mpsc::channel();
-    std::thread::spawn(move || worker(rx, tx, ctx));
+    let (slow, slow_rx) = mpsc::channel();
+    let (slow_tx, slow_ctx) = (tx.clone(), ctx.clone());
+    std::thread::spawn(move || run_slow(slow_rx, &slow_tx, &slow_ctx));
+    std::thread::spawn(move || worker(rx, slow, tx, ctx, reduced_rate));
     (commands, events)
 }
 
-fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
+impl Command {
+    /// Opérations de plusieurs secondes (session Windows, bibliothèque, rapport). Elles ont leur
+    /// propre fil : l'état des places, les demandes d'accès et l'aperçu continuent pendant ce temps.
+    fn is_slow(&self) -> bool {
+        matches!(
+            self,
+            Self::SeatCreate { .. }
+                | Self::SeatDelete { .. }
+                | Self::AccountDelete(_)
+                | Self::JoinAccept { .. }
+                | Self::Pair { .. }
+                | Self::SeatSetting { .. }
+                | Self::Action { .. }
+                | Self::DiagnosticsExport
+                | Self::LibraryList
+                | Self::LibraryScan
+                | Self::LibraryAdd { .. }
+                | Self::LibraryAssign { .. }
+                | Self::LibraryGrant { .. }
+                | Self::LibrarySetOptions { .. }
+        )
+    }
+
+    /// Opération longue après laquelle la liste des places est à relire.
+    fn changes_seats(&self) -> bool {
+        matches!(
+            self,
+            Self::SeatCreate { .. }
+                | Self::SeatDelete { .. }
+                | Self::AccountDelete(_)
+                | Self::JoinAccept { .. }
+                | Self::SeatSetting { .. }
+                | Self::Action { .. }
+        )
+    }
+}
+
+fn snapshot() -> Event {
+    Event::Snapshot {
+        seats: call::<serde_json::Value>("seats.list", 1).and_then(parse_seats),
+        health: call("system.health", 2),
+        notices: call("notices.list", 3),
+    }
+}
+
+/// Exécute les opérations longues dans l'ordre, une à la fois.
+fn run_slow(rx: Receiver<Command>, tx: &Sender<Event>, ctx: &egui::Context) {
+    while let Ok(command) = rx.recv() {
+        let changes_seats = command.changes_seats();
+        match command {
+            Command::SeatCreate {
+                account,
+                display_name,
+                graphics,
+            } => {
+                let r = kinseat_ipc::seat_create_graphics_request(
+                    22,
+                    &account,
+                    (!display_name.is_empty()).then_some(display_name.as_str()),
+                    &graphics,
+                );
+                send(
+                    tx,
+                    ctx,
+                    Event::SeatCreated(call_with(r.method, r.params, r.id)),
+                );
+            }
+            Command::LibraryList | Command::LibraryScan => {
+                let method = if matches!(command, Command::LibraryScan) {
+                    "library.scan"
+                } else {
+                    "library.list"
+                };
+                let result: io::Result<serde_json::Value> = call(method, 63);
+                send(
+                    tx,
+                    ctx,
+                    Event::Library(result.and_then(|value| {
+                        crate::library::parse_library(value).map_err(io::Error::other)
+                    })),
+                );
+            }
+            Command::LibraryAdd { name, exe_path } => {
+                let r = kinseat_ipc::library_add_request(64, &name, &exe_path);
+                send(
+                    tx,
+                    ctx,
+                    Event::LibraryChanged(
+                        crate::library::ADD_KEY.into(),
+                        call_with(r.method, r.params, r.id),
+                    ),
+                );
+            }
+            Command::LibraryAssign {
+                game_id,
+                account,
+                allowed,
+            } => {
+                let r = kinseat_ipc::library_assign_request(66, &game_id, &account, allowed);
+                send(
+                    tx,
+                    ctx,
+                    Event::LibraryChanged(game_id, call_with(r.method, r.params, r.id)),
+                );
+            }
+            Command::LibraryGrant { game_id, account } => {
+                let result = call_with(
+                    "library.grantAccess",
+                    serde_json::json!({"gameId":game_id,"accountName":account}),
+                    67,
+                );
+                send(tx, ctx, Event::LibraryChanged(game_id, result));
+            }
+            Command::LibrarySetOptions {
+                game_id,
+                start_from_host_save,
+            } => {
+                let result = call_with(
+                    "library.setOptions",
+                    serde_json::json!({"gameId":game_id,"startFromHostSave":start_from_host_save}),
+                    68,
+                );
+                send(tx, ctx, Event::LibraryChanged(game_id, result));
+            }
+            Command::AccountDelete(account) => {
+                send(
+                    tx,
+                    ctx,
+                    Event::AccountDeleted(call_with(
+                        "account.delete",
+                        serde_json::json!({"accountName":account}),
+                        24,
+                    )),
+                );
+            }
+            Command::SeatDelete {
+                seat,
+                purge_account,
+            } => {
+                send(
+                    tx,
+                    ctx,
+                    Event::SeatDeleted(call_with(
+                        "seat.delete",
+                        serde_json::json!({"seatId":seat,"purgeAccount":purge_account}),
+                        23,
+                    )),
+                );
+            }
+            Command::JoinAccept {
+                request_id,
+                seat_id,
+                graphics,
+            } => {
+                let r = kinseat_ipc::join_accept_request(51, &request_id, &seat_id, &graphics);
+                let result: io::Result<serde_json::Value> = call_with(r.method, r.params, r.id);
+                send(
+                    tx,
+                    ctx,
+                    Event::JoinAnswered(request_id, true, result.map(|_| ())),
+                );
+            }
+            Command::Pair { seat, pin, name } => {
+                let result: io::Result<kinseat_ipc::ActionResult> = call_with(
+                    "seat.pair",
+                    serde_json::json!({"seatId":seat,"pin":pin,"name":name}),
+                    17,
+                );
+                send(
+                    tx,
+                    ctx,
+                    Event::Pair(result.and_then(|r| {
+                        if r.ok {
+                            Ok(())
+                        } else {
+                            Err(io::Error::other("Appairage refusé"))
+                        }
+                    })),
+                );
+                send(
+                    tx,
+                    ctx,
+                    Event::Clients(
+                        seat.clone(),
+                        call_with("seat.clients.list", serde_json::json!({"seatId":seat}), 18),
+                    ),
+                );
+            }
+            Command::DiagnosticsExport => {
+                send(tx, ctx, Event::DiagnosticsExport(diagnostics_export()))
+            }
+            Command::SeatSetting {
+                seat,
+                method,
+                params,
+            } => {
+                let r = kinseat_ipc::seat_setting_request(32, method, &seat, params);
+                send(
+                    tx,
+                    ctx,
+                    Event::SeatSetting(method, call_with(r.method, r.params, r.id)),
+                );
+            }
+            Command::Action { seat, action } => {
+                let result: io::Result<kinseat_ipc::ActionResult> = call_with(
+                    "seat.action",
+                    serde_json::json!({"seatId":seat,"action":action}),
+                    9,
+                );
+                send(
+                    tx,
+                    ctx,
+                    Event::Action(
+                        seat,
+                        action.into(),
+                        result.and_then(|r| {
+                            if r.ok {
+                                Ok(())
+                            } else {
+                                Err(io::Error::other("action refusée"))
+                            }
+                        }),
+                    ),
+                );
+            }
+            _ => {}
+        }
+        // L'état affiché suit aussitôt le résultat.
+        if changes_seats {
+            send(tx, ctx, snapshot());
+        }
+    }
+}
+
+fn worker(
+    rx: Receiver<Command>,
+    slow: Sender<Command>,
+    tx: Sender<Event>,
+    ctx: egui::Context,
+    reduced_rate: Arc<AtomicBool>,
+) {
     let mut preview: Option<String> = None;
     let mut refresh_at = Instant::now();
     let mut frame_at = Instant::now();
@@ -183,6 +432,12 @@ fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
     loop {
         let command = pending.take().or_else(|| rx.try_recv().ok());
         if let Some(command) = command {
+            if command.is_slow() {
+                if slow.send(command).is_err() {
+                    logging::record("ERROR", "Fil des opérations longues arrêté");
+                }
+                continue;
+            }
             match command {
                 Command::Refresh => refresh_at = Instant::now(),
                 Command::AccountsList => {
@@ -198,24 +453,6 @@ fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
                             21,
                         )),
                     );
-                }
-                Command::SeatCreate {
-                    account,
-                    display_name,
-                    graphics,
-                } => {
-                    let r = kinseat_ipc::seat_create_graphics_request(
-                        22,
-                        &account,
-                        (!display_name.is_empty()).then_some(display_name.as_str()),
-                        &graphics,
-                    );
-                    send(
-                        &tx,
-                        &ctx,
-                        Event::SeatCreated(call_with(r.method, r.params, r.id)),
-                    );
-                    refresh_at = Instant::now();
                 }
                 Command::GpuBudget => send(&tx, &ctx, Event::GpuBudget(call("gpu.budget", 60))),
                 Command::GpuReserve(value) => {
@@ -234,32 +471,6 @@ fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
                         Event::LighteningReport(seat, call_with(r.method, r.params, r.id)),
                     );
                 }
-                Command::LibraryList | Command::LibraryScan => {
-                    let method = if matches!(command, Command::LibraryScan) {
-                        "library.scan"
-                    } else {
-                        "library.list"
-                    };
-                    let result: io::Result<serde_json::Value> = call(method, 63);
-                    send(
-                        &tx,
-                        &ctx,
-                        Event::Library(result.and_then(|value| {
-                            crate::library::parse_library(value).map_err(io::Error::other)
-                        })),
-                    );
-                }
-                Command::LibraryAdd { name, exe_path } => {
-                    let r = kinseat_ipc::library_add_request(64, &name, &exe_path);
-                    send(
-                        &tx,
-                        &ctx,
-                        Event::LibraryChanged(
-                            crate::library::ADD_KEY.into(),
-                            call_with(r.method, r.params, r.id),
-                        ),
-                    );
-                }
                 Command::LibraryRemove(game_id) => {
                     let r = kinseat_ipc::library_remove_request(65, &game_id);
                     send(
@@ -267,64 +478,6 @@ fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
                         &ctx,
                         Event::LibraryChanged(game_id, call_with(r.method, r.params, r.id)),
                     );
-                }
-                Command::LibraryAssign {
-                    game_id,
-                    account,
-                    allowed,
-                } => {
-                    let r = kinseat_ipc::library_assign_request(66, &game_id, &account, allowed);
-                    send(
-                        &tx,
-                        &ctx,
-                        Event::LibraryChanged(game_id, call_with(r.method, r.params, r.id)),
-                    );
-                }
-                Command::LibraryGrant { game_id, account } => {
-                    let result = call_with(
-                        "library.grantAccess",
-                        serde_json::json!({"gameId":game_id,"accountName":account}),
-                        67,
-                    );
-                    send(&tx, &ctx, Event::LibraryChanged(game_id, result));
-                }
-                Command::LibrarySetOptions {
-                    game_id,
-                    start_from_host_save,
-                } => {
-                    let result = call_with(
-                        "library.setOptions",
-                        serde_json::json!({"gameId":game_id,"startFromHostSave":start_from_host_save}),
-                        68,
-                    );
-                    send(&tx, &ctx, Event::LibraryChanged(game_id, result));
-                }
-                Command::AccountDelete(account) => {
-                    send(
-                        &tx,
-                        &ctx,
-                        Event::AccountDeleted(call_with(
-                            "account.delete",
-                            serde_json::json!({"accountName":account}),
-                            24,
-                        )),
-                    );
-                    refresh_at = Instant::now();
-                }
-                Command::SeatDelete {
-                    seat,
-                    purge_account,
-                } => {
-                    send(
-                        &tx,
-                        &ctx,
-                        Event::SeatDeleted(call_with(
-                            "seat.delete",
-                            serde_json::json!({"seatId":seat,"purgeAccount":purge_account}),
-                            23,
-                        )),
-                    );
-                    refresh_at = Instant::now();
                 }
                 Command::LogonTasksList => send(
                     &tx,
@@ -353,20 +506,6 @@ fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
                         call_with("seat.clients.list", serde_json::json!({"seatId":seat}), 18),
                     ),
                 ),
-                Command::JoinAccept {
-                    request_id,
-                    seat_id,
-                    graphics,
-                } => {
-                    let r = kinseat_ipc::join_accept_request(51, &request_id, &seat_id, &graphics);
-                    let result: io::Result<serde_json::Value> = call_with(r.method, r.params, r.id);
-                    send(
-                        &tx,
-                        &ctx,
-                        Event::JoinAnswered(request_id, true, result.map(|_| ())),
-                    );
-                    refresh_at = Instant::now();
-                }
                 Command::JoinRefuse(request_id) => {
                     let result: io::Result<serde_json::Value> = call_with(
                         "joinRequest.refuse",
@@ -379,32 +518,6 @@ fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
                         Event::JoinAnswered(request_id, false, result.map(|_| ())),
                     );
                     refresh_at = Instant::now();
-                }
-                Command::Pair { seat, pin, name } => {
-                    let result: io::Result<kinseat_ipc::ActionResult> = call_with(
-                        "seat.pair",
-                        serde_json::json!({"seatId":seat,"pin":pin,"name":name}),
-                        17,
-                    );
-                    send(
-                        &tx,
-                        &ctx,
-                        Event::Pair(result.and_then(|r| {
-                            if r.ok {
-                                Ok(())
-                            } else {
-                                Err(io::Error::other("Appairage refusé"))
-                            }
-                        })),
-                    );
-                    send(
-                        &tx,
-                        &ctx,
-                        Event::Clients(
-                            seat.clone(),
-                            call_with("seat.clients.list", serde_json::json!({"seatId":seat}), 18),
-                        ),
-                    );
                 }
                 Command::ClientsRemove { seat, name } => {
                     let result: io::Result<kinseat_ipc::ActionResult> = call_with(
@@ -448,9 +561,6 @@ fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
                     &ctx,
                     Event::DiagnosticsLevel(diagnostics_set_level(level)),
                 ),
-                Command::DiagnosticsExport => {
-                    send(&tx, &ctx, Event::DiagnosticsExport(diagnostics_export()))
-                }
                 Command::SettingsGet => send(&tx, &ctx, Event::Settings(call("settings.get", 12))),
                 Command::RefreshRateGet => send(
                     &tx,
@@ -465,19 +575,6 @@ fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
                     )
                     .and_then(|_| call("host.refreshRate.get", 30));
                     send(&tx, &ctx, Event::RefreshRate(result));
-                }
-                Command::SeatSetting {
-                    seat,
-                    method,
-                    params,
-                } => {
-                    let r = kinseat_ipc::seat_setting_request(32, method, &seat, params);
-                    send(
-                        &tx,
-                        &ctx,
-                        Event::SeatSetting(method, call_with(r.method, r.params, r.id)),
-                    );
-                    refresh_at = Instant::now();
                 }
                 Command::SettingsSet(enabled) => send(
                     &tx,
@@ -543,42 +640,13 @@ fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
                     let _: io::Result<serde_json::Value> =
                         call_with("seat.preview.stop", serde_json::json!({"seatId":seat}), 8);
                 }
-                Command::Action { seat, action } => {
-                    let result: io::Result<kinseat_ipc::ActionResult> = call_with(
-                        "seat.action",
-                        serde_json::json!({"seatId":seat,"action":action}),
-                        9,
-                    );
-                    send(
-                        &tx,
-                        &ctx,
-                        Event::Action(
-                            seat,
-                            action.into(),
-                            result.and_then(|r| {
-                                if r.ok {
-                                    Ok(())
-                                } else {
-                                    Err(io::Error::other("action refusée"))
-                                }
-                            }),
-                        ),
-                    );
-                    refresh_at = Instant::now();
-                }
+                // Traitées par `run_slow`.
+                _ => {}
             }
             continue;
         }
         if Instant::now() >= refresh_at {
-            send(
-                &tx,
-                &ctx,
-                Event::Snapshot {
-                    seats: call::<serde_json::Value>("seats.list", 1).and_then(parse_seats),
-                    health: call("system.health", 2),
-                    notices: call("notices.list", 3),
-                },
-            );
+            send(&tx, &ctx, snapshot());
             if join_supported {
                 let list: io::Result<serde_json::Value> = call("joinRequests.list", 50);
                 match list {
@@ -593,7 +661,7 @@ fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
                     ),
                 }
             }
-            refresh_at = Instant::now() + Duration::from_secs(2);
+            refresh_at = Instant::now() + refresh_interval(reduced_rate.load(Ordering::Relaxed));
         }
         if let Some(seat) = &preview {
             if Instant::now() >= frame_at {
@@ -625,6 +693,11 @@ fn worker(rx: Receiver<Command>, tx: Sender<Event>, ctx: egui::Context) {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
+}
+
+/// Fenêtre réduite : assez souvent pour signaler une demande d'accès, sans occuper le PC de jeu.
+fn refresh_interval(reduced: bool) -> Duration {
+    Duration::from_secs(if reduced { 10 } else { 2 })
 }
 
 fn parse_seats(

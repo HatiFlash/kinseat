@@ -15,6 +15,7 @@ pub enum Intent {
     Notice5Min(String),
     CancelNotice(String),
     ConfirmClose(String),
+    Start(String),
     AddSeat,
 }
 
@@ -24,6 +25,7 @@ pub struct Props<'a> {
     pub notices: &'a [TimedNotice],
     pub clients: &'a HashMap<String, Vec<String>>,
     pub selected_seat: Option<&'a str>,
+    pub actions_pending: &'a HashMap<String, &'static str>,
     pub load_history: &'a LoadHistory,
     pub reduced: bool,
 }
@@ -77,7 +79,7 @@ fn inspector_activity(seat: &Seat) -> String {
             .filter(|a| !a.trim().is_empty())
             .unwrap_or_else(|| "Sur le bureau".into())
     } else {
-        "Session en veille".into()
+        seat_activity(seat)
     }
 }
 
@@ -884,6 +886,11 @@ fn draw_inspector(
                         });
                 }
 
+                if let Some(raw) = &seat.error_message {
+                    ui.add_space(14.0);
+                    views::seat_problem_banner(ui, raw);
+                }
+
                 // Pied séparé par un trait BORDER : 2 colonnes d'actions
                 ui.add_space(18.0);
                 let (sep_rect, _) =
@@ -893,6 +900,22 @@ fn draw_inspector(
                     Stroke::new(1.0_f32, t::BORDER),
                 );
                 ui.add_space(14.0);
+
+                // Une place arrêtée ou en panne n'a pas de joueur à prévenir : une seule action utile.
+                let busy = props.actions_pending.contains_key(&seat.id);
+                if !views::seat_running(&seat.status) {
+                    if views::seat_startable(&seat.status) {
+                        if views::start_button(ui, busy, ui.available_width()) {
+                            intent = Some(Intent::Start(seat.id.clone()));
+                        }
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new());
+                            ui.label(t::text(views::activity(seat), 13.0, t::SECONDARY));
+                        });
+                    }
+                    return;
+                }
 
                 let btn_w = ((ui.available_width() - gap) * 0.5).floor().max(100.0);
                 ui.horizontal(|ui| {

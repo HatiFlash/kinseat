@@ -309,7 +309,7 @@ public class SeatRecoveryTests : IDisposable
     }
 
     [Fact]
-    public async Task Pass_AutoStartSeatInError_IsTornDown_AndProvisionedAgain()
+    public async Task Pass_AutoStartSeatInError_IsProvisionedAgain_InPlace()
     {
         var mgr = NewManager();
         var presets = NewPresetStore();
@@ -324,10 +324,11 @@ public class SeatRecoveryTests : IDisposable
         await NewReconciler(mgr, presets).ReconcileAsync(
             new ReconcilePass("test", IncludeMissing: false), CancellationToken.None);
 
-        // The broken seat went through teardown. Provisioning was then attempted - and fails
-        // here, before registering anything, because there is no account manager behind it.
-        Assert.Null(mgr.GetSeat(broken.Id));
-        Assert.Empty(mgr.GetAllSeats());
+        // The same seat was relaunched, which fails here because there is no account manager
+        // behind it: the new message shows it was attempted, and no second seat was added.
+        Assert.Same(broken, Assert.Single(mgr.GetAllSeats()));
+        Assert.Equal(SeatStatus.Error, broken.Status);
+        Assert.NotEqual("Windows session terminated unexpectedly", broken.ErrorMessage);
     }
 
     [Fact]
@@ -338,19 +339,19 @@ public class SeatRecoveryTests : IDisposable
         presets.Upsert(Preset());
         var reconciler = NewReconciler(mgr, presets);
 
+        var broken = new SeatInfo { Id = Guid.NewGuid(), AccountName = "Seat1", Status = SeatStatus.Error };
+        mgr.RegisterSeatDirect(broken);
         for (var i = 0; i < BudgetPerAccount; i++)
         {
-            var broken = new SeatInfo { Id = Guid.NewGuid(), AccountName = "Seat1", Status = SeatStatus.Error };
-            mgr.RegisterSeatDirect(broken);
+            broken.ErrorMessage = "before";
             await reconciler.ReconcileAsync(new ReconcilePass("test", false), CancellationToken.None);
-            Assert.Null(mgr.GetSeat(broken.Id));
+            Assert.NotEqual("before", broken.ErrorMessage);
         }
 
-        var last = new SeatInfo { Id = Guid.NewGuid(), AccountName = "Seat1", Status = SeatStatus.Error };
-        mgr.RegisterSeatDirect(last);
+        broken.ErrorMessage = "before";
         await reconciler.ReconcileAsync(new ReconcilePass("test", false), CancellationToken.None);
 
-        Assert.Same(last, mgr.GetSeat(last.Id));   // over budget: left in Error
+        Assert.Equal("before", broken.ErrorMessage);   // over budget: left as it is
     }
 
     // ── Tearing down a seat whose provisioning failed ──────────────────────────

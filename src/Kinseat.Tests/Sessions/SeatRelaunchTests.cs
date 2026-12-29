@@ -98,6 +98,23 @@ public class SeatRelaunchTests
     }
 
     [Fact]
+    public async Task ClosingKeepsTheSeatAndItsPort()
+    {
+        var ports = new PortAllocator();
+        var manager = Manager(ports);
+        var seat = Seat(SeatStatus.Streaming, port: ports.Allocate());
+        seat.SessionId = 4;
+        manager.RegisterSeatDirect(seat);
+
+        await manager.CloseSeatAsync(seat.Id, default);
+
+        Assert.Same(seat, manager.GetSeat(seat.Id));
+        Assert.Equal((SeatStatus.Idle, -1), (seat.Status, seat.SessionId));
+        Assert.False(ports.TryReserve(seat.PortBase));
+        Assert.Equal(0, manager.ActiveSeatCount);
+    }
+
+    [Fact]
     public void RequestKeepsWhatItDoesNotMention()
     {
         var seat = Seat(SeatStatus.Error);

@@ -91,6 +91,20 @@ pub fn seat_error(error: &str) -> String {
     }
 }
 
+/// Démarrer, fermer, couper ou relancer une place.
+pub fn action_error(error: &str) -> String {
+    let (code, message) = error.split_once(':').unwrap_or((error, ""));
+    match code {
+        "conflict" => "La place est occupée par une autre opération, ou elle n’est plus dans le bon état. Réessayez dans quelques secondes.".into(),
+        // Le service explique en français quelle mémoire manque et quoi faire.
+        "insufficient_vram" if !message.trim().is_empty() => message.trim().into(),
+        "unavailable" | "internal_error" => {
+            "L’opération a échoué. La raison est affichée sur la place.".into()
+        }
+        _ => service_error(error),
+    }
+}
+
 pub fn service_error(error: &str) -> String {
     let code = error.split(':').next().unwrap_or("");
     match code {

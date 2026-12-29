@@ -18,6 +18,9 @@ public static class AccountEndpoints
         {
             if (!ApiInputValidation.IsValidAccountName(request.Username))
                 return ApiInputValidation.AccountNameError();
+            // Without it the seat could never open its session, and saving it would fail silently.
+            if (string.IsNullOrEmpty(request.Password))
+                return Results.BadRequest(new { error = "A password is required to link an existing account." });
             try
             {
                 var account = mgr.LinkExistingAccount(request.Username, request.Password);

@@ -105,7 +105,7 @@ pub fn status(value: &str) -> (&'static str, Color32) {
     match value {
         "Streaming" => ("Joue", t::OK),
         "Ready" => ("Prêt", t::FAINT),
-        "Idle" => ("Inactif", t::FAINT),
+        "Idle" => ("Arrêtée", t::FAINT),
         "Provisioning" => ("Préparation", t::WARN),
         "Configuring" => ("Configuration", t::WARN),
         "Connecting" => ("Connexion", t::WARN),
@@ -176,7 +176,127 @@ fn controller(seat: &Seat) -> &'static str {
     }
 }
 
-fn activity(seat: &Seat) -> String {
+/// Le joueur peut être connecté, ou se connecter tout de suite.
+pub fn seat_running(status: &str) -> bool {
+    matches!(status, "Streaming" | "Ready")
+}
+
+/// Rien ne tourne : la place peut être démarrée depuis l'application.
+pub fn seat_startable(status: &str) -> bool {
+    matches!(status, "Idle" | "Error")
+}
+
+pub fn start_button(ui: &mut egui::Ui, busy: bool, width: f32) -> bool {
+    ui.add_enabled(
+        !busy,
+        egui::Button::new(
+            t::title(
+                if busy {
+                    "Démarrage en cours…"
+                } else {
+                    "Démarrer la place"
+                },
+                14.0,
+            )
+            .color(t::ON_ACCENT),
+        )
+        .fill(t::ACCENT)
+        .corner_radius(CornerRadius::same(8))
+        .min_size(vec2(width, 36.0)),
+    )
+    .on_hover_text("Rouvre la session Windows sur le même port : les appareils déjà associés se reconnectent sans nouveau code.")
+    .clicked()
+}
+
+/// Message du service (en anglais, technique) → explication et remède.
+pub fn seat_problem(raw: &str) -> Option<(&'static str, &'static str)> {
+    let has = |needles: &[&str]| needles.iter().any(|n| raw.contains(n));
+    if has(&["No stored credential"]) {
+        return Some((
+            "Kinseat ne connaît pas le mot de passe de ce compte.",
+            "Supprimez la place, puis recréez le membre depuis Membres.",
+        ));
+    }
+    if has(&["does not exist. Create it first"]) {
+        return Some((
+            "Le compte Windows de cette place n’existe plus.",
+            "Supprimez la place, puis recréez le membre depuis Membres.",
+        ));
+    }
+    if has(&["terminated unexpectedly", "no longer belongs", "has ended"]) {
+        return Some((
+            "La session Windows de cette place s’est fermée.",
+            "C’est normal après une déconnexion ou un redémarrage. Démarrez la place pour la rouvrir.",
+        ));
+    }
+    if has(&[
+        "Failed to create session",
+        "RDP session did not",
+        "Session reconnect failed",
+    ]) {
+        return Some((
+            "Windows n’a pas pu ouvrir la session de cette place.",
+            "Vérifiez « Plusieurs sessions » dans Paramètres, puis démarrez la place.",
+        ));
+    }
+    if has(&[
+        "Apollo executable not found",
+        "Apollo installation is incomplete",
+    ]) {
+        return Some((
+            "Le moteur de streaming est absent ou incomplet.",
+            "Relancez l’installateur de Kinseat Hôte pour le réparer.",
+        ));
+    }
+    if has(&["quit from its web UI"]) {
+        return Some((
+            "Le moteur de streaming a été arrêté à la main.",
+            "Utilisez « Relancer le flux » dans le menu Plus.",
+        ));
+    }
+    if has(&["Apollo"]) {
+        return Some((
+            "Le moteur de streaming n’a pas démarré.",
+            "Démarrez de nouveau la place. Si cela se répète, créez un rapport dans Paramètres › Assistance.",
+        ));
+    }
+    None
+}
+
+pub fn seat_problem_banner(ui: &mut egui::Ui, raw: &str) {
+    let (title, advice) = match seat_problem(raw) {
+        Some((title, advice)) => (title.to_owned(), advice),
+        None => (raw.to_owned(), ""),
+    };
+    egui::Frame::new()
+        .fill(t::ERR_SOFT)
+        .stroke(Stroke::new(1.0_f32, t::ERR))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(t::text(title, 13.0, t::ERR));
+            if !advice.is_empty() {
+                ui.label(t::text(advice, 12.0, t::SECONDARY));
+            }
+        })
+        .response
+        .on_hover_text(format!("Détail technique : {raw}"));
+}
+
+/// Étape de préparation envoyée par le service → libellé.
+fn step_label(step: &str) -> &str {
+    match step {
+        "Session" => "ouverture de la session Windows",
+        "Display" => "préparation de l’écran",
+        "Audio" => "préparation du son",
+        "Apollo" => "démarrage du streaming",
+        "DetectDisplay" => "vérification de l’image",
+        other => other,
+    }
+}
+
+pub fn activity(seat: &Seat) -> String {
     match seat.status.as_str() {
         "Streaming" => seat
             .launch_app
@@ -188,7 +308,7 @@ fn activity(seat: &Seat) -> String {
         "Provisioning" | "Configuring" | "Connecting" => seat
             .provisioning_step
             .as_deref()
-            .map(|s| format!("Démarrage : {s}"))
+            .map(|s| format!("Démarrage : {}", step_label(s)))
             .unwrap_or_else(|| "Démarrage de la session…".into()),
         _ => status(&seat.status).0.into(),
     }
@@ -997,20 +1117,23 @@ pub fn seats(
                         });
                     if let Some(message) = &seat.error_message {
                         ui.add_space(8.0);
-                        ui.label(t::text(
-                            format!("Problème signalé : {message}"),
-                            14.0,
-                            t::ERR,
-                        ));
+                        seat_problem_banner(ui, message);
                     }
                     ui.add_space(16.0);
                     ui.horizontal(|ui| {
-                        if actions_pending.contains_key(&seat.id) {
+                        let busy = actions_pending.contains_key(&seat.id);
+                        let running = seat_running(&seat.status);
+                        if busy || !(running || seat_startable(&seat.status)) {
                             ui.add(egui::Spinner::new());
                             ui.label("En cours…");
                         }
-                        let busy = actions_pending.contains_key(&seat.id);
-                        if ui
+                        if seat_startable(&seat.status) && start_button(ui, busy, 170.0) {
+                            intent = Some(SeatIntent::Command(Command::Action {
+                                seat: seat.id.clone(),
+                                action: "start",
+                            }));
+                        }
+                        if running && ui
                             .add(
                                 egui::Button::new(t::text("Aperçu", 13.0, t::PRIMARY))
                                     .fill(t::SURFACE)
@@ -1021,7 +1144,7 @@ pub fn seats(
                         {
                             intent = Some(SeatIntent::Preview(seat.id.clone()));
                         }
-                        if ui
+                        if running && ui
                             .add(
                                 egui::Button::new(
                                     t::title("Programmer la fin…", 14.0).color(t::ON_ACCENT),
@@ -1033,7 +1156,7 @@ pub fn seats(
                         {
                             intent = Some(SeatIntent::Schedule(seat.id.clone()));
                         }
-                        if ui
+                        if running && ui
                             .add_enabled(
                                 !busy,
                                 egui::Button::new(t::text("Fermer la session", 13.0, t::SECONDARY))
@@ -1046,14 +1169,11 @@ pub fn seats(
                             intent = Some(SeatIntent::ConfirmClose(seat.id.clone()));
                         }
                         ui.menu_button("Plus", |ui| {
-                            if ui.add_enabled(!busy, egui::Button::new("Déconnecter le flux")).on_hover_text("La session Windows et les jeux restent ouverts.").clicked() {
+                            if ui.add_enabled(!busy && running, egui::Button::new("Déconnecter le flux")).on_hover_text("La session Windows et les jeux restent ouverts. Le joueur ne peut revenir qu’après « Relancer le flux ».").clicked() {
                                 intent = Some(SeatIntent::Command(Command::Action { seat: seat.id.clone(), action: "disconnect" })); ui.close();
                             }
-                            if ui.add_enabled(!busy, egui::Button::new("Relancer le flux")).on_hover_text("Relance le serveur de streaming ; la session Windows reste ouverte.").clicked() {
+                            if ui.add_enabled(!busy && running, egui::Button::new("Relancer le flux")).on_hover_text("Relance le serveur de streaming ; la session Windows reste ouverte.").clicked() {
                                 intent = Some(SeatIntent::Command(Command::Action { seat: seat.id.clone(), action: "restart_stream" })); ui.close();
-                            }
-                            if ui.add_enabled(!busy, egui::Button::new(t::text("Fermer toute la session", 14.0, t::ERR))).clicked() {
-                                intent = Some(SeatIntent::ConfirmClose(seat.id.clone())); ui.close();
                             }
                             ui.separator();
                             if ui.button(t::text("Réglages de la place…", 14.0, t::PRIMARY)).clicked() {
@@ -1349,6 +1469,32 @@ pub fn members(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn service_problems_are_explained_in_french() {
+        for raw in [
+            "Windows session terminated unexpectedly",
+            "Windows session 4 has ended. Auto-start is off, so the seat was not set up again; tear it down and create it again, and turn on auto-start to keep it after a restart.",
+            "Session reconnect failed: timeout",
+            "RDP session did not become active after reconnect",
+            "Apollo did not become ready after reconnect; check its log.",
+            "Apollo stopped and could not be restarted; check its log for the cause.",
+        ] {
+            assert!(seat_problem(raw).is_some(), "{raw}");
+        }
+        assert!(seat_problem("Réglages d'allègement non appliqués").is_none());
+    }
+
+    #[test]
+    fn only_a_stopped_seat_can_be_started() {
+        for status in ["Idle", "Error"] {
+            assert!(seat_startable(status) && !seat_running(status));
+        }
+        for status in ["Ready", "Streaming"] {
+            assert!(!seat_startable(status) && seat_running(status));
+        }
+        assert!(!seat_startable("Provisioning") && !seat_running("Provisioning"));
+    }
+
     #[test]
     fn known_issues_translated_and_unknown_marked() {
         assert!(issue("CPU critical: 95%").0.contains("Processeur saturé"));

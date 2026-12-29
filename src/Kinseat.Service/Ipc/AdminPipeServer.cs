@@ -32,7 +32,8 @@ public sealed class AdminPipeServer(
     internal const string PipeName = "Kinseat.Admin.v1";
     internal const int MaxLineBytes = 65_536;
     internal const int MaxResponseBytes = 4 * 1024 * 1024;
-    private const int MaxInstances = 4;
+    // The app holds one connection for a long action and others for its refresh and previews.
+    private const int MaxInstances = 8;
     /// <summary>Must stay above <see cref="Sessions.SeatManager.PairDeviceWait"/> plus the Apollo calls.</summary>
     internal static readonly TimeSpan PairRequestTimeout = TimeSpan.FromSeconds(45);
     internal static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(10);
@@ -621,7 +622,7 @@ public sealed class AdminPipeServer(
                                     case "restart_stream": await seats.RestartApolloAsync(seatId, ct); break;
                                     case "close":
                                         await notices.WhileClosingAsync(seatId, async () =>
-                                        { await seats.TeardownSeatAsync(seatId, ct); return true; });
+                                        { await seats.CloseSeatAsync(seatId, ct); return true; });
                                         break;
                                 }
                                 return new { ok = true };

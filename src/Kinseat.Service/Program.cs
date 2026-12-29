@@ -418,7 +418,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<MultiSeat.Service.
 builder.Services.AddSingleton(sp => new MultiSeat.Service.Ipc.NoticeScheduler(
     sp.GetRequiredService<TimeProvider>(),
     sp.GetRequiredService<MultiSeat.Service.Ipc.IAgentChannel>(),
-    (id, ct) => sp.GetRequiredService<SeatManager>().TeardownSeatAsync(id, ct),
+    (id, ct) => sp.GetRequiredService<SeatManager>().CloseSeatAsync(id, ct),
     sp.GetRequiredService<ILogger<MultiSeat.Service.Ipc.NoticeScheduler>>()));
 builder.Services.AddHostedService(sp => sp.GetRequiredService<MultiSeat.Service.Ipc.NoticeScheduler>());
 builder.Services.AddSingleton<MultiSeat.Service.Ipc.PreviewBroker>();

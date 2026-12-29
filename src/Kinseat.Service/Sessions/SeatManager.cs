@@ -1145,6 +1145,32 @@ public sealed class SeatManager
     }
 
     /// <summary>
+    /// End the player's session but keep the seat: it stays registered as Idle, with its port,
+    /// its settings and its paired devices, until it is relaunched or deleted.
+    /// </summary>
+    public async Task CloseSeatAsync(Guid seatId, CancellationToken ct)
+    {
+        if (GetSeat(seatId) is null) return;
+        await WarnIfStandaloneApolloStreamingAsync(seatId, ct);
+
+        // CancellationToken.None as in teardown: half a cleanup leaks a session and an mstsc.
+        using var lease = await _lifecycleGate.AcquireAsync(seatId, CancellationToken.None);
+        var seat = LiveSeatAfterGate(seatId, "close");
+        if (seat is null || IsDormant(seat.Status)) return;
+
+        seat.TransitionTo(SeatStatus.TearingDown, _logger);
+        await BroadcastState(seat);
+        await TeardownSeatInternalAsync(seat, CancellationToken.None, keepPort: true);
+        seat.SessionId = -1;
+        seat.DisplayDevicePath = null;
+        seat.ErrorMessage = null;
+        seat.ProvisioningStep = null;
+        seat.TransitionTo(SeatStatus.Idle, _logger);
+        await BroadcastState(seat);
+        _logger.LogInformation("Seat {Id}: closed; kept on port {Port} for the next start", seat.Id, seat.PortBase);
+    }
+
+    /// <summary>
     /// Warn when tearing this seat down is about to interrupt someone else's stream.
     ///
     /// A seat IS an RDP session, and that session's display appearing and disappearing is a
@@ -1193,7 +1219,7 @@ public sealed class SeatManager
         return Task.CompletedTask;
     }
 
-    private async Task TeardownSeatInternalAsync(SeatInfo seat, CancellationToken ct)
+    private async Task TeardownSeatInternalAsync(SeatInfo seat, CancellationToken ct, bool keepPort = false)
     {
         await ReleaseSeatResourcesAsync(seat, ct);
         if (MayReleaseSession(SessionVerdictFor(seat)))
@@ -1208,7 +1234,8 @@ public sealed class SeatManager
                 "not this seat's to disconnect or log off; leaving it alone",
                 seat.Id, seat.SessionId);
         }
-        try { _portAllocator.Release(seat.PortBase); } catch { /* best effort */ }
+        if (!keepPort)
+            try { _portAllocator.Release(seat.PortBase); } catch { /* best effort */ }
 
         // Clean up per-seat Apollo config directory
         try { _configBuilder.CleanupConfig(seat.AccountName, _options.ApolloConfigDir); } catch { /* best effort */ }

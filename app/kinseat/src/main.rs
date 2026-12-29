@@ -340,6 +340,8 @@ struct Kinseat {
     new_member: Option<(String, CredentialMode, String, String)>,
     seat_pending: bool,
     seat_actions_pending: HashMap<String, &'static str>,
+    /// Lu par le fil de rafraîchissement, qui ralentit quand la fenêtre est réduite.
+    window_minimized: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Fins de session masquées localement (« Effacer l’historique »), en mémoire seulement.
     hidden_notices: std::collections::HashSet<String>,
     accounts_requested: bool,
@@ -399,10 +401,11 @@ impl Kinseat {
         theme::install(&cc.egui_ctx);
         fonts::install(&cc.egui_ctx);
         let prefs = preferences::load();
+        let window_minimized = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (tx, rx) = if demo {
             (None, None)
         } else {
-            let (tx, rx) = session::start(cc.egui_ctx.clone());
+            let (tx, rx) = session::start(cc.egui_ctx.clone(), window_minimized.clone());
             (Some(tx), Some(rx))
         };
         let (health, seats, notices) = if demo {
@@ -551,6 +554,7 @@ impl Kinseat {
             new_member: None,
             seat_pending: false,
             seat_actions_pending: HashMap::new(),
+            window_minimized,
             hidden_notices: std::collections::HashSet::new(),
             accounts_requested: false,
             refresh_rate: None,
@@ -848,7 +852,9 @@ impl Kinseat {
                 if let Some(s) = self.seats.iter_mut().find(|s| s.id == seat) {
                     if action == "close" {
                         s.status = "Idle".into();
-                    } else if action == "disconnect" {
+                        s.session_id = -1;
+                    } else if matches!(action, "disconnect" | "start") {
+                        s.error_message = None;
                         s.status = "Ready".into();
                     } else {
                         s.status = "Streaming".into();
@@ -937,9 +943,8 @@ impl Kinseat {
                             self.seats = s;
                             self.sync_selected_seat();
                         }
+                        // Dernière liste connue conservée : un relevé manqué ne vide pas l'écran.
                         Err(e) => {
-                            self.seats.clear();
-                            self.sync_selected_seat();
                             if self.fault.is_none() {
                                 self.fault = Some(Fault {
                                     kind: errors::classify(&e),
@@ -1331,12 +1336,13 @@ impl Kinseat {
                         let label = match action.as_str() {
                             "disconnect" => "Déconnecter le flux",
                             "restart_stream" => "Relancer le flux",
-                            "close" => "Fermer toute la session",
+                            "close" => "Fermer la session",
+                            "start" => "Démarrer la place",
                             _ => "Action",
                         };
                         self.modal_error = Some(format!(
                             "{label} : {}",
-                            notice::service_error(&e.to_string())
+                            notice::action_error(&e.to_string())
                         ));
                     }
                 }
@@ -1813,7 +1819,7 @@ impl Kinseat {
                 ui.label(theme::title("Aperçu de session", 18.0));
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    ui.label(theme::title(format!("{member} · place {seat}"), 17.0));
+                    ui.label(theme::title(member, 17.0));
                     let (label, color) = if self.demo { ("Image de démonstration".into(), theme::WARN) }
                         else if let Some(f) = &self.preview_frame {
                             if f.live && f.age_seconds.unwrap_or(0.0) <= 3.0 {
@@ -1928,7 +1934,7 @@ impl Kinseat {
                     if ui.add_enabled(!busy, egui::Checkbox::new(&mut auto, "Préparer la place au démarrage du PC")).changed() {
                         command = Some(("seat.autostart.set", serde_json::json!({"enabled": auto})));
                     }
-                    ui.label(theme::text("Sinon, la place est préparée à la première connexion.", 12.0, theme::SECONDARY));
+                    ui.label(theme::text("Sinon, elle reste arrêtée jusqu’à ce que vous cliquiez sur « Démarrer la place ».", 12.0, theme::SECONDARY));
                     ui.add_space(14.0);
                     ui.label(theme::title("Qualité de l’image", 15.0));
                     let current = seat.nvenc_preset.clone().unwrap_or_else(|| "Balanced".into());
@@ -2104,8 +2110,6 @@ impl Kinseat {
                         .min_scrolled_height(body_h)
                         .max_height(body_h)
                         .show(ui, |ui| {
-                    ui.label(theme::text("La place ouvre une session Windows dédiée au membre, diffusée vers son appareil.", 14.0, theme::SECONDARY));
-                    ui.add_space(12.0);
                     let from_join = self.join_after_create.is_some();
                     if from_join {
                         ui.horizontal(|ui| {
@@ -2887,7 +2891,7 @@ impl Kinseat {
                 .unwrap_or_else(|| "Membre inconnu".into());
             let mut submit = false;
             let state = self.show_dialog(ctx, "schedule-modal", "Programmer la fin de session", 440.0, |this, ui, close_req| {
-                    ui.label(theme::title(format!("{member} · place {seat}"), 17.0));
+                    ui.label(theme::title(member, 17.0));
                     ui.add_space(16.0);
                     ui.label("Délai avant la fin de session");
                     ui.horizontal(|ui| { for n in [5, 10, 15, 30, 60] { if ui.selectable_label(this.minutes == n.to_string(), format!("{n} min")).clicked() { this.minutes = n.to_string(); } } });
@@ -2936,7 +2940,7 @@ impl Kinseat {
                         theme::PRIMARY,
                     ));
                     ui.label(theme::text(
-                        "Fermer maintenant fait perdre les parties non sauvegardées.",
+                        "Fermer maintenant fait perdre les parties non sauvegardées. La place reste dans la liste et peut être redémarrée.",
                         14.0,
                         theme::ERR,
                     ));
@@ -3069,6 +3073,10 @@ impl Kinseat {
 }
 impl eframe::App for Kinseat {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.window_minimized.store(
+            ctx.input(|i| i.viewport().minimized.unwrap_or(false)),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         self.read_events(ctx);
         if self.demo && !self.demo_commands.is_empty() {
             let now = Instant::now();
@@ -3153,6 +3161,7 @@ impl eframe::App for Kinseat {
                                             notices: &self.notices,
                                             clients: &self.clients,
                                             selected_seat: self.selected_seat.as_deref(),
+                                            actions_pending: &self.seat_actions_pending,
                                             load_history: &self.load_history,
                                             reduced: self.reduced_motion,
                                         },
@@ -3175,6 +3184,12 @@ impl eframe::App for Kinseat {
                                             }
                                             overview::Intent::ConfirmClose(id) => {
                                                 self.confirm_close = Some(id);
+                                            }
+                                            overview::Intent::Start(id) => {
+                                                self.dispatch(Command::Action {
+                                                    seat: id,
+                                                    action: "start",
+                                                });
                                             }
                                             overview::Intent::AddSeat => self.open_add_seat(None),
                                         }
