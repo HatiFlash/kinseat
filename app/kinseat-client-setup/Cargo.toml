@@ -1,6 +1,6 @@
 [package]
 name = "kinseat-client-setup"
-version = "0.3.24"
+version = "0.3.25"
 edition.workspace = true
 rust-version.workspace = true
 license = "GPL-3.0-only"

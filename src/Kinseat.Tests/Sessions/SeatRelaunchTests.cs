@@ -98,6 +98,24 @@ public class SeatRelaunchTests
     }
 
     [Fact]
+    public async Task ASlowReadingNeverHoldsItsCaller()
+    {
+        var gate = new TaskCompletionSource();
+        var calls = 0;
+        var value = new MultiSeat.Service.Monitoring.BackgroundValue<string>(
+            () => { Interlocked.Increment(ref calls); gate.Task.Wait(); return "carte"; },
+            TimeSpan.FromMinutes(1));
+
+        Assert.Null(value.Get());
+        Assert.Null(value.Get());
+        gate.SetResult();
+        for (var i = 0; i < 200 && value.Get() is null; i++) await Task.Delay(10);
+
+        Assert.Equal("carte", value.Get());
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void GateFilesAreRemovedExceptThoseOfAnotherStartingSeat()
     {
         var dir = Directory.CreateTempSubdirectory("kinseat-gate-").FullName;

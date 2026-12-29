@@ -12,11 +12,16 @@ public sealed class GpuMonitor
 {
     private readonly ILogger<GpuMonitor> _logger;
     private bool _nvmlAvailable;
-    private bool _initialized;
+    private long? _nvmlTriedAt;
+    private readonly BackgroundValue<GpuInfo> _wmi;
+
+    // A driver that is still loading when the service starts must not hide the card for good.
+    private const long NvmlRetryMs = 60_000;
 
     public GpuMonitor(ILogger<GpuMonitor> logger)
     {
         _logger = logger;
+        _wmi = new BackgroundValue<GpuInfo>(TryQueryWmi, TimeSpan.FromSeconds(5));
     }
 
     public GpuInfo? Query()
@@ -26,8 +31,9 @@ public sealed class GpuMonitor
         if (info is not null)
             return info;
 
-        // Fallback to WMI for AMD or other GPUs
-        return TryQueryWmi();
+        // AMD and others. WMI takes hundreds of milliseconds, seconds when cold: the caller gets
+        // the last reading (null the very first time) and never waits for it.
+        return _wmi.Get();
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -92,8 +98,9 @@ public sealed class GpuMonitor
 
     private bool EnsureNvmlInitialized()
     {
-        if (_initialized) return _nvmlAvailable;
-        _initialized = true;
+        var now = Environment.TickCount64;
+        if (_nvmlAvailable || (_nvmlTriedAt is { } tried && now - tried < NvmlRetryMs)) return _nvmlAvailable;
+        _nvmlTriedAt = now;
 
         try
         {
@@ -129,7 +136,9 @@ public sealed class GpuMonitor
             using var searcher = new ManagementObjectSearcher(
                 "SELECT Name, AdapterRAM, CurrentBitsPerPixel FROM Win32_VideoController");
 
-            foreach (var obj in searcher.Get())
+            // The largest memory first: a virtual or basic display adapter may be listed before the card.
+            foreach (var obj in searcher.Get().Cast<ManagementBaseObject>()
+                         .OrderByDescending(o => Convert.ToInt64(o["AdapterRAM"] ?? 0)))
             {
                 var name = obj["Name"]?.ToString() ?? "Unknown GPU";
                 var adapterRam = Convert.ToInt64(obj["AdapterRAM"] ?? 0);

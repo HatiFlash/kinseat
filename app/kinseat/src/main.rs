@@ -13,7 +13,6 @@ mod overview;
 mod preferences;
 mod session;
 mod theme;
-#[allow(dead_code)] // Ancien rendu conservé pour les autres helpers de vues, non appelé.
 mod views;
 
 use kinseat_ipc::{DiagnosticLevel, Health, NoticePhase, PreviewFrame, Seat};
@@ -340,6 +339,8 @@ struct Kinseat {
     new_member: Option<(String, CredentialMode, String, String)>,
     seat_pending: bool,
     seat_actions_pending: HashMap<String, &'static str>,
+    /// Dernière demande de la liste des appareils, par place.
+    clients_asked: HashMap<String, Instant>,
     /// Lu par le fil de rafraîchissement, qui ralentit quand la fenêtre est réduite.
     window_minimized: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Fins de session masquées localement (« Effacer l’historique »), en mémoire seulement.
@@ -427,6 +428,17 @@ impl Kinseat {
                         Some(seat)
                     })
                     .collect();
+            }
+            // Variante de capture : une place en panne et une place arrêtée.
+            if std::env::var_os("KINSEAT_DEMO_PROBLEM").is_some() {
+                if let Some(seat) = seats.first_mut() {
+                    seat.status = "Error".into();
+                    seat.error_message = Some("Windows session terminated unexpectedly".into());
+                }
+                if let Some(seat) = seats.get_mut(2) {
+                    seat.status = "Idle".into();
+                    seat.session_id = -1;
+                }
             }
             (Some(health), seats, demo::notices())
         } else {
@@ -554,6 +566,7 @@ impl Kinseat {
             new_member: None,
             seat_pending: false,
             seat_actions_pending: HashMap::new(),
+            clients_asked: HashMap::new(),
             window_minimized,
             hidden_notices: std::collections::HashSet::new(),
             accounts_requested: false,
@@ -932,10 +945,19 @@ impl Kinseat {
                         Ok((s, browser)) => {
                             self.desktop_browser = browser;
                             if matches!(self.page, Page::Devices | Page::Overview) && !self.demo {
-                                for seat in &s {
-                                    if self.page == Page::Devices
-                                        || !self.clients.contains_key(&seat.id)
-                                    {
+                                let every = Duration::from_secs(if self.page == Page::Devices {
+                                    10
+                                } else {
+                                    60
+                                });
+                                // Une place arrêtée n'a pas de serveur à qui poser la question.
+                                for seat in s.iter().filter(|s| views::seat_running(&s.status)) {
+                                    let recent = self
+                                        .clients_asked
+                                        .get(&seat.id)
+                                        .is_some_and(|at| at.elapsed() < every);
+                                    if !recent {
+                                        self.clients_asked.insert(seat.id.clone(), Instant::now());
                                         self.dispatch(Command::ClientsList(seat.id.clone()));
                                     }
                                 }
@@ -1258,6 +1280,7 @@ impl Kinseat {
                     self.devices_error = Some(notice::service_error(&e.to_string()))
                 }
                 Event::Pair(Ok(())) => {
+                    self.clients_asked.clear();
                     self.pair_pending = false;
                     self.pairing = false;
                     self.pair_pin.clear();
@@ -1270,7 +1293,10 @@ impl Kinseat {
                 Event::ClientsRemoved(Err(e)) => {
                     self.devices_error = Some(notice::service_error(&e.to_string()))
                 }
-                Event::ClientsRemoved(Ok(())) => self.devices_error = None,
+                Event::ClientsRemoved(Ok(())) => {
+                    self.clients_asked.clear();
+                    self.devices_error = None;
+                }
                 Event::Settings(result) => {
                     self.settings_pending = false;
                     match result {
@@ -2823,7 +2849,7 @@ impl Kinseat {
                         ui.label(theme::text("Aucune place prête.", 13.0, theme::WARN));
                         for seat in &this.seats {
                             ui.label(theme::text(
-                                format!("{} : {} — démarrez ou réparez-la depuis Places.",
+                                format!("{} : {} — démarrez-la depuis Places.",
                                     seat.account_name, views::status(&seat.status).0.to_lowercase()),
                                 13.0, theme::SECONDARY));
                         }

@@ -92,8 +92,14 @@ pub fn devices(
                         }
                     });
                 }
-            } else {
+            } else if seat_running(&seat.status) {
                 ui.label(t::text("Chargement des appareils…", 13.0, t::FAINT));
+            } else {
+                ui.label(t::text(
+                    "Place arrêtée : démarrez-la pour voir ses appareils. Ils restent associés.",
+                    13.0,
+                    t::FAINT,
+                ));
             }
         });
         ui.add_space(10.0);
