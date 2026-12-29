@@ -6,7 +6,7 @@ Kinseat transforme un PC Windows puissant en console partagée pour la famille o
 
 > Version du code : **0.3.25** (places qui se ferment et redémarrent sans perdre leurs appareils, mise à jour depuis l'application, Hôte plus réactif, Client plus explicite). Les installateurs publiés sont sur la page des [versions (Releases)](https://github.com/HatiFlash/kinseat/releases). Kinseat est testé sur un laboratoire de machines virtuelles et sur un vrai PC familial ; les limites connues sont listées dans chaque note de version (voir [docs/release-notes/0.3.25.md](docs/release-notes/0.3.25.md)).
 
-![Vue d'ensemble : console de contrôle des places et inspecteur en direct](docs/images/0.3.23/host-overview-1280x800.png)
+![Vue d'ensemble : console de contrôle des places et inspecteur en direct](docs/images/0.3.25/host-overview-1280x800.png)
 *Kinseat Hôte : mini-dock d'icônes, vue d'ensemble avec inspecteur en direct et courbes CPU, GPU et encodeur. (Captures prises en mode démonstration, données fictives.)*
 
 ---
@@ -42,48 +42,48 @@ PC hôte (Kinseat Hôte — Windows x64)
 
 ### 1. Le joueur trouve le PC et demande l'accès
 
-![Client : découverte des PC du réseau local](docs/images/0.3.23/client-screen1-1280x800.png)
+![Client : découverte des PC du réseau local](docs/images/0.3.25/client-screen1-1280x800.png)
 *Le radar de découverte du Client repère les PC Kinseat du réseau local ; le joueur demande l'accès.*
 
-![Client : demande d'accès en attente de validation sur le PC hôte](docs/images/0.3.23/client-screen5-1280x800.png)
+![Client : demande d'accès en attente de validation sur le PC hôte](docs/images/0.3.25/client-screen5-1280x800.png)
 *La demande reste en attente tant que l'hôte ne l'a pas validée.*
 
 ### 2. L'hôte reçoit la demande et attribue une place
 
-![Demande d'accès d'un appareil : choix de la place et du profil graphique](docs/images/0.3.23/host-join-1280x800.png)
+![Demande d'accès d'un appareil : choix de la place et du profil graphique](docs/images/0.3.25/host-join-1280x800.png)
 *Membre existant ou nouveau membre, profil graphique (Éco / Équilibré / Qualité / Personnalisé) et budget VRAM projeté. L'accès n'est accordé que par un clic explicite sur « Accepter » : la touche Entrée ne suffit pas.*
 
 ### 3. L'hôte choisit les jeux autorisés
 
-![Bibliothèque : jeux partagés et joueurs autorisés](docs/images/0.3.23/host-library-1280x800.png)
+![Bibliothèque : jeux partagés et joueurs autorisés](docs/images/0.3.25/host-library-1280x800.png)
 *La bibliothèque : un interrupteur par jeu et des pastilles pour les joueurs autorisés.*
 
 Le joueur choisit ensuite son profil avec un pavé PIN :
 
-![Client : choix du joueur et code PIN](docs/images/0.3.23/client-screen4-1280x800.png)
+![Client : choix du joueur et code PIN](docs/images/0.3.25/client-screen4-1280x800.png)
 *Choix du profil et saisie du code PIN.*
 
 Le joueur est ensuite appairé et lance sa session depuis le Client. Pendant le jeu, **Alt+K** ouvre un menu latéral harmonisé par-dessus le flux : statistiques en grille compacte, libérer la souris, plein écran ou fenêtré, coller le presse-papiers, réduire, quitter le flux.
 
-![Client : menu en jeu (Alt+K)](docs/images/0.3.23/client-stream-menu-1280x800.png)
+![Client : menu en jeu (Alt+K)](docs/images/0.3.25/client-stream-menu-1280x800.png)
 *Le tiroir Alt+K redessiné, affiché par-dessus le flux.*
 
 ## Les autres pages de Kinseat Hôte
 
 ### Places
 
-![Places](docs/images/0.3.23/host-seats-1280x800.png)
+![Places](docs/images/0.3.25/host-seats-1280x800.png)
 *Liste des places adaptée à la largeur de la fenêtre : état, activité, affichage et session. Le préavis de fin s'affiche sous la place concernée et s'annule en un clic. Les 5 dernières fins de session restent visibles, avec un bouton « Effacer l'historique ».*
 
 ### Membres
 
-![Membres](docs/images/0.3.23/host-members-1280x800.png)
+![Membres](docs/images/0.3.25/host-members-1280x800.png)
 *Chaque membre affiche l'état de sa place, sa résolution et l'appareil associé ; un membre sans place se voit proposer « Créer sa place ».*
 
 ### Paramètres
 
-![Paramètres](docs/images/0.3.23/host-settings-1280x800.png)
-*Fréquence d'image commune, réserve de mémoire vidéo du poste principal sur une ligne (« Appliquer » ne s'active que si la valeur change), profil graphique par défaut et confort. Une ombre en haut ou en bas signale le contenu à faire défiler sur les petits écrans.*
+![Paramètres](docs/images/0.3.25/host-settings-1280x800.png)
+*Mise à jour de Kinseat et ouverture au démarrage de Windows, fréquence d'image commune, réserve de mémoire vidéo du poste principal sur une ligne (« Appliquer » ne s'active que si la valeur change), profil graphique par défaut et confort. Une ombre en haut ou en bas signale le contenu à faire défiler sur les petits écrans.*
 
 Dans toutes les fenêtres de dialogue, **Échap** annule et **Entrée** valide l'action principale (jamais une action destructrice comme Supprimer ou Retirer, ni l'acceptation d'une demande d'accès).
 
