@@ -853,14 +853,14 @@ impl Client {
         space(ui, 18.0);
         let before = self.settings.clone();
         ui.vertical(|ui| {
-            self.profile_card(ui);
-            space(ui, 12.0);
             let streaming = self.stream_started.is_some();
             card(ui, |ui| {
                 ui.set_width(ui.available_width());
                 self.updates
                     .settings(ui, &mut self.settings.check_updates, streaming);
             });
+            space(ui, 12.0);
+            self.profile_card(ui);
             space(ui, 12.0);
             card(ui, |ui| {
                 ui.set_width(ui.available_width());
