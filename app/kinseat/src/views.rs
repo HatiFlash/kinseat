@@ -185,8 +185,9 @@ pub fn seat_startable(status: &str) -> bool {
 }
 
 pub fn start_button(ui: &mut egui::Ui, busy: bool, width: f32) -> bool {
-    ui.add_enabled(
-        !busy,
+    ui.add_enabled_ui(!busy, |ui| {
+        ui.add_sized(
+        vec2(width, 36.0),
         egui::Button::new(
             t::title(
                 if busy {
@@ -199,9 +200,10 @@ pub fn start_button(ui: &mut egui::Ui, busy: bool, width: f32) -> bool {
             .color(t::ON_ACCENT),
         )
         .fill(t::ACCENT)
-        .corner_radius(CornerRadius::same(8))
-        .min_size(vec2(width, 36.0)),
-    )
+        .corner_radius(CornerRadius::same(8)),
+        )
+    })
+    .inner
     .on_hover_text("Rouvre la session Windows sur le même port : les appareils déjà associés se reconnectent sans nouveau code.")
     .clicked()
 }
@@ -490,7 +492,7 @@ pub fn seats(
             .iter()
             .find(|n| n.active() && n.notice.seat_id == seat.id);
         let (r, resp) = ui.allocate_exact_size(
-            vec2(width, if notice.is_some() { 94.0 } else { 56.0 }),
+            vec2(width, if notice.is_some() { 98.0 } else { 56.0 }),
             Sense::click(),
         );
         if resp.clicked() {
@@ -536,7 +538,7 @@ pub fn seats(
         };
         t::avatar(
             p,
-            pos2(col(0) + 14.0, r.center().y),
+            pos2(col(0) + 14.0, cy),
             14.0,
             &seat.account_name,
             av_state,
@@ -584,7 +586,7 @@ pub fn seats(
         };
         line(
             p,
-            pos2(col(4), r.center().y - 9.0),
+            pos2(col(4), cy - 9.0),
             &session,
             FontId::monospace(12.0),
             t::SECONDARY,
@@ -605,7 +607,7 @@ pub fn seats(
             );
             if n.notice.phase != NoticePhase::Closing {
                 let cancel = Rect::from_min_size(
-                    pos2(r.right() - 120.0, r.bottom() - 32.0),
+                    pos2(r.right() - 88.0, r.bottom() - 38.0),
                     vec2(76.0, 26.0),
                 );
                 let button = egui::Button::new(t::text("Annuler", 12.0, t::SECONDARY))

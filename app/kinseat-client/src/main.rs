@@ -392,23 +392,30 @@ pub(crate) fn game_tile(
     );
     let color = t::member_color(name);
     let banner = egui::Rect::from_min_size(r.min, vec2(r.width(), 86.0));
-    for step in 0..12 {
-        let stripe = egui::Rect::from_min_max(
-            pos2(
-                banner.left(),
-                banner.top() + step as f32 * banner.height() / 12.0,
-            ),
-            pos2(
-                banner.right(),
-                banner.top() + (step + 1) as f32 * banner.height() / 12.0,
-            ),
-        );
-        ui.painter().rect_filled(
-            stripe,
-            0,
-            t::SURFACE.lerp_to_gamma(color, 0.5 - step as f32 * 0.027),
-        );
-    }
+    // Bandeau : haut arrondi comme la carte, puis dégradé continu (quatre sommets colorés).
+    let (from, to) = (
+        t::SURFACE.lerp_to_gamma(color, 0.5),
+        t::SURFACE.lerp_to_gamma(color, 0.18),
+    );
+    let split = banner.top() + 14.0;
+    ui.painter().rect_filled(
+        egui::Rect::from_min_max(banner.min, pos2(banner.right(), split)),
+        egui::CornerRadius {
+            nw: 14,
+            ne: 14,
+            sw: 0,
+            se: 0,
+        },
+        from,
+    );
+    let mut fade = egui::Mesh::default();
+    fade.colored_vertex(pos2(banner.left(), split), from);
+    fade.colored_vertex(pos2(banner.right(), split), from);
+    fade.colored_vertex(pos2(banner.right(), banner.bottom()), to);
+    fade.colored_vertex(pos2(banner.left(), banner.bottom()), to);
+    fade.add_triangle(0, 1, 2);
+    fade.add_triangle(0, 2, 3);
+    ui.painter().add(fade);
     if let Some(source) = source {
         ui.painter().text(
             pos2(r.left() + 14.0, r.top() + 16.0),
@@ -519,13 +526,15 @@ pub(crate) struct StepItem<'a> {
 }
 
 pub(crate) fn pill_badge(ui: &mut egui::Ui, label: &str, fill: Color32, color: Color32) {
-    egui::Frame::new()
-        .fill(fill)
-        .corner_radius(egui::CornerRadius::same(99))
-        .inner_margin(egui::Margin::symmetric(8, 3))
-        .show(ui, |ui| {
-            ui.label(RichText::new(label).size(11.5).color(color).strong());
-        });
+    // Taille calculée sur le texte : dans une barre centrée, un `Frame` prendrait toute la hauteur.
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), egui::FontId::proportional(11.5), color);
+    let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(18.0, 6.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(99), fill);
+    ui.painter()
+        .galley(rect.center() - galley.size() * 0.5, galley, color);
 }
 
 pub(crate) fn status_pill(
@@ -1993,7 +2002,7 @@ impl Client {
         let selected = self.game;
         let name = GAMES[selected];
         let reduced = self.settings.reduced_motion;
-        let quality = format!("{} · {} i/s", self.settings.resolution, self.settings.fps);
+        let quality = self.settings.quality_label();
         let suggestion = recommended_quality(self.device.screen, &self.settings.codec);
         let mut chosen = None;
         let mut launch = false;

@@ -515,7 +515,7 @@ fn draw_master(ui: &mut egui::Ui, props: &Props<'_>, selected_id: Option<&str>) 
             ui.label(t::title("Console de contrôle", 24.0));
             ui.add_space(2.0);
             ui.label(t::text(
-                "Cliquez sur une place pour l'inspecter en direct à droite",
+                "Cliquez sur une place pour voir son détail et agir dessus",
                 13.0,
                 t::SECONDARY,
             ));
@@ -572,11 +572,27 @@ fn draw_master(ui: &mut egui::Ui, props: &Props<'_>, selected_id: Option<&str>) 
 fn draw_preview_thumbnail(ui: &mut egui::Ui, seat: &Seat) -> bool {
     let width = ui.available_width().max(180.0);
     let height = 145.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let running = views::seat_running(&seat.status);
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(width, height),
+        if running {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let resp = if running {
+        resp.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        resp
+    };
     let p = ui.painter();
 
-    let tint = t::member_color(&seat.account_name);
+    let tint = if running {
+        t::member_color(&seat.account_name)
+    } else {
+        t::FAINT
+    };
     let base_fill = t::CANVAS.lerp_to_gamma(tint, if resp.hovered() { 0.16 } else { 0.11 });
     p.rect_filled(rect, CornerRadius::same(12), base_fill);
 
@@ -622,6 +638,18 @@ fn draw_preview_thumbnail(ui: &mut egui::Ui, seat: &Seat) -> bool {
         FontId::monospace(12.0),
         t::SECONDARY,
     );
+
+    // Sans session ouverte il n'y a rien à montrer : ne pas proposer un aperçu voué à échouer.
+    if !running {
+        p.text(
+            pos2(rect.center().x, rect.bottom() - 30.0),
+            Align2::CENTER_CENTER,
+            "Aperçu disponible quand la place est démarrée",
+            FontId::proportional(12.0),
+            t::FAINT,
+        );
+        return false;
+    }
 
     let badge_text = "Cliquer pour ouvrir l'aperçu complet";
     let badge_galley = p.layout_no_wrap(
@@ -756,6 +784,9 @@ fn draw_inspector(
                         ui.label(t::text(device, 12.0, t::SECONDARY));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if !views::seat_running(&seat.status) {
+                            return;
+                        }
                         let (btn_rect, btn_resp) =
                             ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
                         let btn_resp = btn_resp
@@ -808,13 +839,16 @@ fn draw_inspector(
                 ui.add_space(14.0);
                 // Grille 2 tuiles SURFACE : Connexion et VRAM
                 let (conn_label, conn_color) = views::status(&seat.status);
-                let conn_sub = if seat.session_id > 0 {
+                let conn_sub = if seat.session_id > 0 && views::seat_running(&seat.status) {
                     Some(format!("Session n° {}", seat.session_id))
                 } else {
                     None
                 };
                 let (vram_text, vram_color) = vram_tile_text(seat);
-                let vram_sub = seat.graphics_profile.as_deref();
+                let vram_sub = seat
+                    .graphics_profile
+                    .as_deref()
+                    .map(crate::graphics::profile_label);
 
                 let gap = 10.0;
                 let tile_w = ((ui.available_width() - gap) * 0.5).floor().max(100.0);
@@ -971,8 +1005,12 @@ fn draw_inspector(
                     .fill(t::ERR_SOFT)
                     .stroke(Stroke::new(1.0_f32, t::ERR))
                     .corner_radius(CornerRadius::same(8))
-                    .min_size(vec2(ui.available_width(), 36.0));
-                    if ui.add(close_btn).clicked() {
+;
+                    // `add_sized` centre le libellé ; `min_size` seul le colle à gauche.
+                    if ui
+                        .add_sized(vec2(ui.available_width(), 36.0), close_btn)
+                        .clicked()
+                    {
                         intent = Some(Intent::ConfirmClose(seat.id.clone()));
                     }
                 }

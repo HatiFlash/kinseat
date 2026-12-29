@@ -25,6 +25,8 @@ fn field(
         egui::TextEdit::singleline(value)
             .password(secret)
             .hint_text(hint)
+            .vertical_align(egui::Align::Center)
+            .margin(egui::Margin::symmetric(10, 4))
             .char_limit(limit),
     );
     space(ui, 10.0);
@@ -582,13 +584,7 @@ impl Client {
             0.5,
             |ui| {
                 section(ui, "Profil joueur");
-                profile_row(
-                    ui,
-                    &pseudo,
-                    &format!("{} · {} i/s", self.settings.resolution, self.settings.fps),
-                    true,
-                    true,
-                );
+                profile_row(ui, &pseudo, &self.settings.quality_label(), true, true);
             },
             |ui| {
                 section(ui, "Inspecteur de connexion");
@@ -769,7 +765,7 @@ impl Client {
             .host_version
             .as_deref()
             .and_then(|v| crate::link::version_advice(v, env!("CARGO_PKG_VERSION")));
-        let quality = format!("{} · {} i/s", self.settings.resolution, self.settings.fps);
+        let quality = self.settings.quality_label();
         let reduced = self.settings.reduced_motion;
         let mut launch = false;
         let mut settings = false;

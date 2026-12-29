@@ -121,6 +121,15 @@ pub fn config_path() -> Option<PathBuf> {
     base.map(|v| v.join("kinseat").join("client.json"))
 }
 impl Settings {
+    /// Résumé « résolution · fréquence » : une seule fois « Automatique » quand tout l'est.
+    pub fn quality_label(&self) -> String {
+        match (self.resolution.as_str(), self.fps.as_str()) {
+            ("Automatique", "Automatique") => "Automatique".into(),
+            (resolution, "Automatique") => format!("{resolution} · i/s automatiques"),
+            (resolution, fps) => format!("{resolution} · {fps} i/s"),
+        }
+    }
+
     /// Réglages enregistrés, et un message si le fichier était illisible.
     pub fn load() -> (Self, Option<String>) {
         config_path().map_or_else(Default::default, |path| Self::load_from(&path))
@@ -206,6 +215,7 @@ mod tests {
             original
         );
         assert_eq!(original.resolution, "Automatique");
+        assert_eq!(original.quality_label(), "Automatique");
         let mut changed = original;
         changed.shortcuts[1] = changed.shortcuts[0].clone();
     }
