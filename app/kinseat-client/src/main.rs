@@ -399,7 +399,8 @@ pub(crate) fn game_tile(
     );
     let split = banner.top() + 14.0;
     ui.painter().rect_filled(
-        egui::Rect::from_min_max(banner.min, pos2(banner.right(), split)),
+        // Deux fois le rayon : un rectangle plus bas verrait ses arrondis réduits de moitié.
+        egui::Rect::from_min_max(banner.min, pos2(banner.right(), split + 14.0)),
         egui::CornerRadius {
             nw: 14,
             ne: 14,
