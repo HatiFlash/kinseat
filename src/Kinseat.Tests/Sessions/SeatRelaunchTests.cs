@@ -98,6 +98,34 @@ public class SeatRelaunchTests
     }
 
     [Fact]
+    public void GateFilesAreRemovedExceptThoseOfAnotherStartingSeat()
+    {
+        var dir = Directory.CreateTempSubdirectory("kinseat-gate-").FullName;
+        try
+        {
+            string Make(string name, TimeSpan age)
+            {
+                var path = Path.Combine(dir, name);
+                File.WriteAllText(path, "x");
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow - age);
+                return path;
+            }
+            var own = Make("ms_inputdesktop_gate_own.txt", TimeSpan.Zero);
+            var old = Make("ms_inputdesktop_gate_old.txt", TimeSpan.FromDays(3));
+            var other = Make("ms_inputdesktop_gate_other.txt", TimeSpan.FromSeconds(5));
+            var unrelated = Make("seats.json", TimeSpan.FromDays(3));
+
+            SeatManager.DeleteGateFiles(dir, own, DateTime.UtcNow);
+
+            Assert.False(File.Exists(own));
+            Assert.False(File.Exists(old));
+            Assert.True(File.Exists(other));
+            Assert.True(File.Exists(unrelated));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public async Task ClosingKeepsTheSeatAndItsPort()
     {
         var ports = new PortAllocator();

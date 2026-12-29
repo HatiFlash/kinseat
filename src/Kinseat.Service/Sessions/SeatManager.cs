@@ -2192,6 +2192,26 @@ public sealed class SeatManager
         {
             _logger.LogWarning(ex, "Seat {Id}: input desktop wait failed (non-critical)", seat.Id);
         }
+        finally
+        {
+            DeleteGateFiles(Path.GetDirectoryName(resultFile)!, resultFile, DateTime.UtcNow);
+        }
+    }
+
+    /// <summary>
+    /// Remove this wait's result file, and those that versions before 0.3.25 left behind (one per
+    /// seat ever created). A recent one may belong to another seat that is starting right now.
+    /// </summary>
+    internal static void DeleteGateFiles(string directory, string own, DateTime nowUtc)
+    {
+        try
+        {
+            File.Delete(own);
+            foreach (var file in Directory.EnumerateFiles(directory, "ms_inputdesktop_gate_*.txt"))
+                if (nowUtc - File.GetLastWriteTimeUtc(file) > TimeSpan.FromHours(1))
+                    File.Delete(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* next start */ }
     }
 
     internal static async Task<LogonUiWaitOutcome> WaitForLogonUiToLeaveAsync(
