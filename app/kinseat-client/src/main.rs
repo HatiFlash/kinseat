@@ -4,6 +4,7 @@ mod discovery;
 mod engine;
 mod join;
 mod link;
+mod power;
 mod profile;
 mod real;
 mod recommend;
@@ -147,6 +148,7 @@ struct Client {
     found: std::sync::mpsc::Receiver<String>,
     link: link::Watcher,
     wake: wake::Wake,
+    power: power::Power,
     /// Réglages modifiés, pas encore écrits sur le disque.
     unsaved_since: Option<Instant>,
     /// Dernière recherche de Moonlight : instant, chemin saisi, programme trouvé.
@@ -1083,6 +1085,7 @@ impl Client {
                         name: "KINSEAT-HOST".into(),
                         address: "192.168.1.20".into(),
                         version: env!("CARGO_PKG_VERSION").into(),
+                        wake: None,
                     });
                 }
                 _ => {}
@@ -1097,6 +1100,7 @@ impl Client {
             addresses: Vec::new(),
             link: link::Watcher::default(),
             wake: wake::Wake::default(),
+            power: power::Power::default(),
             unsaved_since: None,
             updates: updates::Panel::new(ctx, offline),
             engine_seen: None,

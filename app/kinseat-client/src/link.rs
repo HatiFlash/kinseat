@@ -1,6 +1,11 @@
 //! Surveillance du PC lié, hors flux : place prête, arrêtée, injoignable, ou passée à une autre
 //! adresse (bail DHCP renouvelé). Tout se fait hors du fil de l'interface.
-use crate::{discovery::Place, engine, join};
+use crate::{
+    discovery::Place,
+    engine,
+    join::{self, HostInfo},
+    power,
+};
 use std::{
     sync::mpsc::{channel, Receiver, TryRecvError},
     thread,
@@ -28,6 +33,13 @@ pub struct Report {
     /// Nouvelle adresse de la même place.
     pub moved_to: Option<String>,
     pub host_version: Option<String>,
+    /// Carte réseau du PC, tant qu'il répond.
+    pub wake: Option<power::Target>,
+}
+
+/// Version et carte réseau annoncées par l'Hôte ; vides s'il ne répond pas.
+fn told(info: Option<HostInfo>) -> (Option<String>, Option<power::Target>) {
+    info.map_or((None, None), |i| (Some(i.version), i.wake))
 }
 
 /// `known` : identifiant retenu ("" si jamais vu) ; `candidates` : adresses annoncées sur le réseau.
@@ -36,7 +48,7 @@ fn check(
     known: &str,
     candidates: &[String],
     uuid_of: impl Fn(&Place) -> Option<String>,
-    hello: impl Fn(&str) -> Option<String>,
+    hello: impl Fn(&str) -> Option<HostInfo>,
     paired: impl Fn(&str) -> bool,
 ) -> Report {
     let started = Instant::now();
@@ -44,11 +56,13 @@ fn check(
     let latency_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
     if let Some(uuid) = &here {
         if known.is_empty() || uuid == known || paired(uuid) {
+            let (host_version, wake) = told(hello(&place.address));
             return Report {
                 state: State::Ready { latency_ms },
                 uuid: here,
                 moved_to: None,
-                host_version: hello(&place.address),
+                host_version,
+                wake,
             };
         }
     }
@@ -60,19 +74,19 @@ fn check(
                 ..place.clone()
             };
             if uuid_of(&moved).as_deref() == Some(known) {
+                let latency_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+                let (host_version, wake) = told(hello(address));
                 return Report {
-                    state: State::Ready {
-                        latency_ms: u32::try_from(started.elapsed().as_millis())
-                            .unwrap_or(u32::MAX),
-                    },
+                    state: State::Ready { latency_ms },
                     uuid: Some(known.to_owned()),
                     moved_to: Some(address.clone()),
-                    host_version: hello(address),
+                    host_version,
+                    wake,
                 };
             }
         }
     }
-    let host_version = hello(&place.address);
+    let (host_version, wake) = told(hello(&place.address));
     Report {
         state: match (&here, &host_version) {
             (Some(_), _) => State::Replaced,
@@ -82,6 +96,8 @@ fn check(
         uuid: None,
         moved_to: None,
         host_version,
+        // Cette adresse a pu être donnée à un autre PC : sa carte réseau n'est pas la bonne.
+        wake: wake.filter(|_| here.is_none()),
     }
 }
 
@@ -137,7 +153,7 @@ impl Watcher {
                     &known,
                     &candidates,
                     engine::server_uuid,
-                    |address| join::hello(address).ok().map(|h| h.version),
+                    |address| join::hello(address).ok(),
                     |uuid| engine::paired_cert(uuid).is_some(),
                 ));
             });
@@ -220,7 +236,17 @@ mod tests {
                     .find(|(a, _)| *a == p.address)
                     .map(|(_, u)| (*u).to_owned())
             },
-            |a| hosts.contains(&a).then(|| "0.3.25".to_owned()),
+            |a| {
+                hosts.contains(&a).then(|| HostInfo {
+                    name: "SALON".into(),
+                    address: a.to_owned(),
+                    version: "0.3.25".into(),
+                    wake: Some(power::Target {
+                        mac: "02:0a:ff:00:01:9c".into(),
+                        broadcast: None,
+                    }),
+                })
+            },
             |_| false,
         )
     }
@@ -253,6 +279,15 @@ mod tests {
         assert_eq!(run("A", &[], &["10.0.0.2"]).state, State::SeatStopped);
         assert_eq!(run("A", &[], &[]).state, State::Unreachable);
         assert_eq!(run("A", &[("10.0.0.2", "B")], &[]).state, State::Replaced);
+    }
+
+    #[test]
+    fn network_card_is_learned_only_from_the_linked_pc() {
+        assert!(run("A", &[("10.0.0.2", "A")], &["10.0.0.2"]).wake.is_some());
+        assert!(run("A", &[], &["10.0.0.2"]).wake.is_some());
+        assert!(run("A", &[("10.0.0.9", "A")], &["10.0.0.9"]).wake.is_some());
+        assert!(run("A", &[("10.0.0.2", "B")], &["10.0.0.2"]).wake.is_none());
+        assert!(run("A", &[], &[]).wake.is_none());
     }
 
     #[test]

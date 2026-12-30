@@ -48,6 +48,8 @@ pub struct Settings {
     pub linked_place: Option<crate::discovery::Place>,
     /// Identifiant de la place liée : la reconnaît si le PC hôte change d'adresse.
     pub linked_uuid: String,
+    /// Carte réseau du PC lié, pour l'allumer à distance.
+    pub linked_wake: Option<crate::power::Target>,
     pub app_name: String,
     /// Profil du joueur (0.3.8) : pseudo, PIN en hash salé, identifiant d'appareil stable.
     pub pseudo: String,
@@ -104,6 +106,7 @@ impl Default for Settings {
             device_name: String::new(),
             linked_place: None,
             linked_uuid: String::new(),
+            linked_wake: None,
             app_name: "Desktop".into(),
             pseudo: String::new(),
             pin_salt: String::new(),

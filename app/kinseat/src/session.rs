@@ -78,6 +78,8 @@ pub enum Command {
     },
     RefreshRateGet,
     RefreshRateSet(u32),
+    WakeGet,
+    WakePrepare,
     /// Réglage ou réparation d'une place : méthode du canal et paramètres (sans `seatId`).
     SeatSetting {
         seat: String,
@@ -147,6 +149,7 @@ pub enum Event {
     LogonTasks(io::Result<Vec<kinseat_ipc::LogonTask>>),
     LogonTaskChanged(String, bool, io::Result<serde_json::Value>),
     RefreshRate(io::Result<kinseat_ipc::RefreshRate>),
+    Wake(io::Result<kinseat_ipc::HostWake>),
     SeatSetting(&'static str, io::Result<serde_json::Value>),
     Notice(io::Result<Notice>),
     PreviewStarted(String, io::Result<()>),
@@ -567,6 +570,8 @@ fn worker(
                     &ctx,
                     Event::RefreshRate(call("host.refreshRate.get", 30)),
                 ),
+                Command::WakeGet => send(&tx, &ctx, Event::Wake(call("host.wake.get", 32))),
+                Command::WakePrepare => send(&tx, &ctx, Event::Wake(call("host.wake.prepare", 33))),
                 Command::RefreshRateSet(interval) => {
                     let result = call_with::<serde_json::Value>(
                         "host.refreshRate.set",

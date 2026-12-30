@@ -150,6 +150,8 @@ pub struct HostInfo {
     pub name: String,
     pub address: String,
     pub version: String,
+    /// Pour l'allumer plus tard ; absent avant la 0.3.27.
+    pub wake: Option<crate::power::Target>,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +162,8 @@ struct Hello {
     host: String,
     #[serde(default)]
     version: String,
+    #[serde(default)]
+    wake: Option<crate::power::Target>,
 }
 
 fn clean_text(raw: &str, max: usize) -> String {
@@ -181,6 +185,7 @@ pub fn parse_hello(address: &str, body: &str) -> Result<HostInfo, String> {
         name,
         address: address.to_owned(),
         version: clean_text(&hello.version, 16),
+        wake: hello.wake.and_then(crate::power::Target::checked),
     })
 }
 
@@ -781,6 +786,7 @@ mod tests {
             name: name.into(),
             address: address.into(),
             version: "0.3.25".into(),
+            wake: None,
         }
     }
 

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using MultiSeat.Service.Configuration;
 using MultiSeat.Service.Sessions;
 using MultiSeat.Shared;
 using MultiSeat.Shared.Models;
@@ -96,7 +97,10 @@ public sealed class JoinRequestListener(
         {
             if (!HttpMethods.IsGet(method)) { await WriteAsync(ctx, 405, null); return; }
             var version = Updates.InstalledVersions.KinseatVersion;
-            await WriteAsync(ctx, 200, new { kinseat = true, host = Environment.MachineName, version });
+            // Lets the player's Client switch this PC on later. Any PC of the local network
+            // already sees this address in every frame, so it reveals nothing here.
+            var wake = WakeTargetFor(ctx.Connection.LocalIpAddress);
+            await WriteAsync(ctx, 200, new { kinseat = true, host = Environment.MachineName, version, wake });
             return;
         }
         if (parts is ["join"])
@@ -132,6 +136,25 @@ public sealed class JoinRequestListener(
             return;
         }
         await WriteAsync(ctx, 404, null);
+    }
+
+    private volatile WakeEntry? _wake;
+    private sealed record WakeEntry(IPAddress Local, WakeTarget? Target, DateTimeOffset Until);
+
+    /// <summary>Kept for a minute: every Client asks for « hello » every few seconds.</summary>
+    private WakeTarget? WakeTargetFor(IPAddress? local)
+    {
+        if (local is null) return null;
+        var now = clock.GetUtcNow();
+        if (_wake is { } known && known.Until > now && known.Local.Equals(local)) return known.Target;
+        WakeTarget? target = null;
+        try { target = HostWake.TargetFor(local); }
+        catch (System.Net.NetworkInformation.NetworkInformationException ex)
+        {
+            logger.LogWarning(ex, "Network card address not read");
+        }
+        _wake = new WakeEntry(local, target, now.AddMinutes(1));
+        return target;
     }
 
     private async Task SeatStartAsync(HttpContext ctx, bool start)
@@ -197,6 +220,8 @@ public sealed class JoinRequestListener(
             return null;
         }
         catch (Exception ex) when (ex is AdminFault or CapacityExhaustedException) { return "host_full"; }
+        // Just after the PC starts, the automatic start of the seat may win the race.
+        catch (ResourceConflictException) when (!SeatManager.IsDormant(seat.Status)) { return null; }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Seat {Id}: start asked by its player failed", seat.Id);

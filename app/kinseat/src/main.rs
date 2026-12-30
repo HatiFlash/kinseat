@@ -15,6 +15,7 @@ mod session;
 mod theme;
 mod updates;
 mod views;
+mod wake;
 
 use kinseat_ipc::{DiagnosticLevel, Health, NoticePhase, PreviewFrame, Seat};
 use session::{Command, Event};
@@ -350,6 +351,7 @@ struct Kinseat {
     refresh_rate: Option<kinseat_ipc::RefreshRate>,
     refresh_rate_error: Option<String>,
     refresh_rate_pending: bool,
+    wake: wake::Panel,
     /// Fenêtre « Réglages de la place » : identifiant de la place.
     seat_settings: Option<String>,
     seat_settings_status: Option<(bool, String)>,
@@ -576,6 +578,7 @@ impl Kinseat {
             refresh_rate: None,
             refresh_rate_error: None,
             refresh_rate_pending: false,
+            wake: wake::Panel::default(),
             seat_settings: None,
             seat_settings_status: None,
             seat_resolution: (1920, 1080),
@@ -746,6 +749,16 @@ impl Kinseat {
                 self.add_seat = None;
                 self.modal_error =
                     Some("Démonstration : aucune place n’est réellement créée.".into());
+            }
+            Command::WakeGet | Command::WakePrepare => {
+                let ready = matches!(command, Command::WakePrepare);
+                self.wake.received(Ok(kinseat_ipc::HostWake {
+                    adapter: Some("Carte réseau de démonstration".into()),
+                    supported: true,
+                    adapter_ready: true,
+                    fast_startup: !ready,
+                    ..Default::default()
+                }));
             }
             Command::RefreshRateGet | Command::RefreshRateSet(_) => {
                 let current = match command {
@@ -1233,6 +1246,9 @@ impl Kinseat {
                         self.logon_error = Some(e.to_string());
                     }
                 },
+                Event::Wake(result) => self
+                    .wake
+                    .received(result.map_err(|e| notice::seat_error(&e.to_string()))),
                 Event::RefreshRate(result) => {
                     self.refresh_rate_pending = false;
                     match result {
@@ -1498,6 +1514,10 @@ impl Kinseat {
             ui.add_space(8.0);
             ui.label(theme::text("La qualité d’image, la résolution et le démarrage automatique se règlent par place : Places › menu de la place › Réglages de la place.", 13.0, theme::SECONDARY));
         });
+        ui.add_space(16.0);
+        if let Some(command) = self.wake.show(ui) {
+            self.dispatch(command);
+        }
         ui.add_space(16.0);
         if self.logon_tasks.is_some() {
             theme::frame().inner_margin(24).show(ui, |ui| {

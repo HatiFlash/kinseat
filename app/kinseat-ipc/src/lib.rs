@@ -529,6 +529,19 @@ pub struct RefreshRate {
     pub allowed_intervals_ms: Vec<u32>,
 }
 
+/// Allumage à distance : ce que Windows autorise sur le PC hôte.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HostWake {
+    pub adapter: Option<String>,
+    pub wireless: bool,
+    /// Le pilote de la carte réseau propose ce réglage.
+    pub supported: bool,
+    pub adapter_ready: bool,
+    pub fast_startup: bool,
+    pub restart_needed: bool,
+}
+
 /// Fréquence affichée pour un intervalle (même arrondi que le service : 16 ms → 62 Hz).
 pub fn interval_hz(interval_ms: u32) -> u32 {
     1000 / interval_ms.max(1)

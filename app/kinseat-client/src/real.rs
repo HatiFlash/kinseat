@@ -78,6 +78,7 @@ impl Client {
             name: "KINSEAT-HOST".into(),
             address: "192.168.1.20".into(),
             version: env!("CARGO_PKG_VERSION").into(),
+            wake: None,
         };
         self.selected = Some(Place {
             name: host.name.clone(),
@@ -134,8 +135,10 @@ impl Client {
         if let Some(place) = self.join.poll_phases() {
             self.settings.linked_place = Some(place.clone());
             self.settings.linked_uuid.clear();
+            self.settings.linked_wake = None;
             self.link.reset();
             self.wake = Default::default();
+            self.power = Default::default();
             self.selected = Some(place);
             self.notice = None;
             self.persist();
@@ -198,6 +201,10 @@ impl Client {
         let mut changed = false;
         if let Some(uuid) = report.uuid.filter(|u| *u != self.settings.linked_uuid) {
             self.settings.linked_uuid = uuid;
+            changed = true;
+        }
+        if report.wake.is_some() && report.wake != self.settings.linked_wake {
+            self.settings.linked_wake = report.wake;
             changed = true;
         }
         if let Some(address) = report.moved_to {
@@ -762,11 +769,32 @@ impl Client {
         } else {
             self.settings.app_name.clone()
         };
-        let stopped = self.link.state == crate::link::State::SeatStopped;
+        use crate::link::State;
+        let stopped = self.link.state == State::SeatStopped;
+        let off = self.link.state == State::Unreachable;
+        let answers = stopped || matches!(self.link.state, State::Ready { .. });
+        // Le joueur a demandé le PC pour jouer : sa place suit, sans second clic.
+        if self.power.poll(answers) && stopped && !self.settings.linked_uuid.is_empty() {
+            self.wake.begin(&place, &self.settings.linked_uuid);
+        }
         self.wake
-            .poll(matches!(self.link.state, crate::link::State::Ready { .. }));
+            .poll(matches!(self.link.state, State::Ready { .. }));
         let waking = self.wake.busy();
-        let (status, advice) = if waking {
+        let powering = self.power.busy();
+        let can_power = off && !powering && self.settings.linked_wake.is_some();
+        let power_error = self.power.error.clone().filter(|_| off);
+        let mut power = false;
+        let (status, advice) = if powering {
+            (
+                "Allumage du PC…".to_owned(),
+                Some("Le PC hôte s’allume, cela peut prendre une à deux minutes."),
+            )
+        } else if can_power {
+            (
+                self.link.label(),
+                Some("Le PC hôte est éteint, en veille, ou sur un autre réseau."),
+            )
+        } else if waking {
             (
                 "Démarrage en cours…".to_owned(),
                 Some("Ta place démarre, cela prend environ une demi-minute."),
@@ -834,10 +862,14 @@ impl Client {
                             ui,
                             advice,
                             13.0,
-                            if waking { t::SECONDARY } else { t::WARN },
+                            if waking || powering {
+                                t::SECONDARY
+                            } else {
+                                t::WARN
+                            },
                         );
                     }
-                    if let Some(error) = &wake_error {
+                    if let Some(error) = wake_error.as_ref().or(power_error.as_ref()) {
                         space(ui, 8.0);
                         text(ui, error, 13.0, t::ERR);
                     }
@@ -850,7 +882,9 @@ impl Client {
                         stop = wide_button(ui, "Arrêter", false);
                     } else if can_wake {
                         wake = wide_button(ui, "Démarrer ma place", true);
-                    } else if !game.is_empty() && !waking {
+                    } else if can_power {
+                        power = wide_button(ui, "Allumer le PC hôte", true);
+                    } else if !game.is_empty() && !waking && !powering {
                         launch = wide_button(ui, &format!("Lancer {game}"), true);
                     }
                     settings = wide_button(ui, "Régler qualité & audio", false);
@@ -864,6 +898,11 @@ impl Client {
         }
         if wake {
             self.wake.begin(&place, &self.settings.linked_uuid);
+        }
+        if power {
+            if let Some(target) = self.settings.linked_wake.clone() {
+                self.power.begin(target, &place.address);
+            }
         }
         if launch {
             // La fenêtre a pu changer d'écran depuis le démarrage.
@@ -1112,7 +1151,10 @@ impl Client {
                 if action(ui, "Oublier ce PC", false) {
                     self.settings.linked_place = None;
                     self.settings.linked_uuid.clear();
+                    self.settings.linked_wake = None;
                     self.link.reset();
+                    self.wake = Default::default();
+                    self.power = Default::default();
                     self.selected = None;
                     self.return_to = Screen::Search;
                     self.screen = Screen::Search;
@@ -1167,6 +1209,7 @@ mod tests {
             name: "PC".into(),
             address: "127.0.0.1".into(),
             version: "0".into(),
+            wake: None,
         });
         assert_eq!(c.notice.as_deref(), Some(MOONLIGHT_MISSING));
         assert_eq!(c.screen, avant);

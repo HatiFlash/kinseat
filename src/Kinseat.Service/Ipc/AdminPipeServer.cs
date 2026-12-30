@@ -447,6 +447,12 @@ public sealed class AdminPipeServer(
                             logger.LogInformation("Kinseat admin mutation {Method}, caller {Identity}", method, name);
                             return AdminResults.Unwrap(result);
                         }
+                        if (method == "host.wake.get") return await HostWake.ReadAsync(ct);
+                        if (method == "host.wake.prepare")
+                        {
+                            logger.LogInformation("Kinseat admin mutation {Method}, caller {Identity}", method, name);
+                            return await HostWake.PrepareAsync(logger, ct);
+                        }
                         if (method == "joinRequests.list")
                             return joinRequests.List().Select(r => new
                             {
@@ -698,6 +704,7 @@ internal static class AdminDispatcher
                 "accounts.list" or "account.create" or "account.delete" or "seat.create" or "seat.delete" or
                 "diagnostics.export" or "diagnostics.getLevel" or "diagnostics.setLevel" or
                 "host.refreshRate.get" or "host.refreshRate.set" or "seat.autostart.set" or
+                "host.wake.get" or "host.wake.prepare" or
                 "seat.playerStart.set" or
                 "seat.preset.set" or "seat.resolution.set" or "seat.graphics.set" or "seat.repair" or
                 "seat.lightening.set" or "seat.lightening.report" or
@@ -739,7 +746,8 @@ internal static class AdminDispatcher
                 "system.health" or "seats.list" or "notices.list" or "settings.get" or
                     "gpu.budget" or
                     "accounts.list" or "diagnostics.export" or "diagnostics.getLevel" or
-                    "host.refreshRate.get" or "app.authorization" or "app.authorize" or
+                    "host.refreshRate.get" or "host.wake.get" or "host.wake.prepare" or
+                    "app.authorization" or "app.authorize" or
                     "app.revoke" or "joinRequests.list" or "host.logonTasks.list" => Array.Empty<string>(),
                 _ => new[] { "seatId" }
             };

@@ -20,6 +20,8 @@ public class SettingsPipeTests
 
     [Theory]
     [InlineData("host.refreshRate.get", "{\"x\":1}")]
+    [InlineData("host.wake.get", "{\"x\":1}")]
+    [InlineData("host.wake.prepare", "{\"adapter\":\"x\"}")]
     [InlineData("host.refreshRate.set", "{\"intervalMs\":4}")]
     [InlineData("host.refreshRate.set", "{\"intervalMs\":\"8\"}")]
     [InlineData("seat.autostart.set", "{" + Seat + ",\"enabled\":\"yes\"}")]
@@ -38,6 +40,8 @@ public class SettingsPipeTests
 
     [Theory]
     [InlineData("host.refreshRate.get", "{}")]
+    [InlineData("host.wake.get", "{}")]
+    [InlineData("host.wake.prepare", "{}")]
     [InlineData("host.refreshRate.set", "{\"intervalMs\":16}")]
     [InlineData("seat.autostart.set", "{" + Seat + ",\"enabled\":true}")]
     [InlineData("seat.playerStart.set", "{" + Seat + ",\"enabled\":false}")]
