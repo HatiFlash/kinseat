@@ -245,12 +245,22 @@ public sealed class SessionLauncher
     /// </summary>
     public int FindExistingSession(string accountName)
     {
+        foreach (var (id, user) in UserSessions())
+            if (string.Equals(user, accountName, StringComparison.OrdinalIgnoreCase))
+                return id;
+        return -1;
+    }
+
+    /// <summary>Sessions somebody is signed in to, active or disconnected.</summary>
+    private List<(int Id, string User)> UserSessions()
+    {
+        var sessions = new List<(int, string)>();
         if (!WtsApi.WTSEnumerateSessionsW(
                 WtsApi.WTS_CURRENT_SERVER_HANDLE, 0, 1,
                 out var pSessionInfo, out var count))
         {
             _logger.LogWarning("WTSEnumerateSessions failed: {Err}", Marshal.GetLastWin32Error());
-            return -1;
+            return sessions;
         }
 
         try
@@ -265,10 +275,8 @@ public sealed class SessionLauncher
                     and not WtsApi.WtsConnectState.Disconnected)
                     continue;
 
-                if (string.Equals(
-                        QuerySessionUserName(current.SessionId), accountName,
-                        StringComparison.OrdinalIgnoreCase))
-                    return current.SessionId;
+                if (QuerySessionUserName(current.SessionId) is { Length: > 0 } user)
+                    sessions.Add((current.SessionId, user));
             }
         }
         finally
@@ -276,7 +284,7 @@ public sealed class SessionLauncher
             WtsApi.WTSFreeMemory(pSessionInfo);
         }
 
-        return -1;
+        return sessions;
     }
 
     /// <summary>
@@ -644,8 +652,9 @@ public sealed class SessionLauncher
                 "No active console session found. Ensure a display is connected and Windows is running.");
 
         // Known to fail: say why at once instead of opening a connection that Windows would hold for
-        // 15 seconds as a request to replace the person at the PC.
-        if (!_rdpWrapper.EnsureMultiSession() && _rdpWrapper.OutdatedForWindows)
+        // 15 seconds as a request to replace the person at the PC. With nobody signed in, Windows
+        // still opens one session, so a first seat may start.
+        if (!_rdpWrapper.EnsureMultiSession() && _rdpWrapper.OutdatedForWindows && UserSessions().Count > 0)
             throw new MultiSessionOutdatedException();
 
         _logger.LogInformation(
