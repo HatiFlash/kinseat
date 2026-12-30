@@ -17,7 +17,7 @@ fn summary(wake: &HostWake) -> (String, egui::Color32, bool) {
     };
     if !wake.supported {
         return (
-            format!("La carte réseau « {card} » ne propose pas l'allumage à distance."),
+            format!("La carte réseau « {card} » ne permet pas d'allumer ce PC à distance."),
             theme::WARN,
             false,
         );

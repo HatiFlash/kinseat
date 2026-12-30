@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Microsoft.Win32;
+using MultiSeat.Service.Ipc;
 
 namespace MultiSeat.Service.Configuration;
 
@@ -30,7 +31,7 @@ public static class HostWake
     internal static readonly string[] Keywords =
         ["*WakeOnMagicPacket", "S5WakeOnLan", "WakeOnMagicPacketFromS5", "EnablePME"];
 
-    /// <param name="Supported">The driver has a wake setting; without one there is nothing to prepare.</param>
+    /// <param name="Supported">The driver has a wake setting, or Windows lists the card as able to wake the PC.</param>
     public sealed record Status(string? Adapter, bool Wireless, bool Supported, bool AdapterReady,
         bool FastStartup, bool RestartNeeded);
 
@@ -83,26 +84,32 @@ public static class HostWake
         var card = MainCard();
         if (card is null) return new Status(null, false, false, false, FastStartup(), false);
         var values = ReadKeywords(card.Id);
-        var ready = KeywordsReady(values)
-            && Armed(await PowerCfgAsync(ct, "/devicequery", "wake_armed"), card.Description) != false;
+        var supported = await SupportedAsync(card, values, ct);
+        var ready = supported && KeywordsReady(values)
+            && Listed(await PowerCfgAsync(ct, "/devicequery", "wake_armed"), card.Description) != false;
         return new Status(card.Description, card.NetworkInterfaceType == NetworkInterfaceType.Wireless80211,
-            values.Count > 0, ready, FastStartup(), false);
+            supported, ready, FastStartup(), false);
     }
 
     /// <summary>Allows the wake on the main card and turns Fast Startup off.</summary>
     public static async Task<Status> PrepareAsync(ILogger logger, CancellationToken ct)
     {
         var restart = false;
-        if (MainCard() is { } card && ReadKeywords(card.Id) is { Count: > 0 } values)
+        if (MainCard() is { } card && ReadKeywords(card.Id) is var values && await SupportedAsync(card, values, ct))
         {
-            using (var key = OpenDriver(card.Id, writable: true))
-                foreach (var (name, value) in values.Where(v => v.Value != "1"))
+            var off = values.Where(v => v.Value != "1").ToArray();
+            if (off.Length > 0)
+            {
+                using var key = OpenDriver(card.Id, writable: true)
+                    ?? throw new AdminFault("unavailable", "Réglages de la carte réseau introuvables");
+                foreach (var (name, value) in off)
                 {
-                    key!.SetValue(name, "1", RegistryValueKind.String);
+                    key.SetValue(name, "1", RegistryValueKind.String);
                     logger.LogInformation("Wake-on-LAN: {Card}: {Keyword} {Old} -> 1", card.Description, name, value);
-                    restart = true;
                 }
-            if (Armed(await PowerCfgAsync(ct, "/devicequery", "wake_armed"), card.Description) == false)
+                restart = true;
+            }
+            if (Listed(await PowerCfgAsync(ct, "/devicequery", "wake_armed"), card.Description) == false)
                 await PowerCfgAsync(ct, "/deviceenablewake", card.Description);
         }
         if (FastStartup())
@@ -114,11 +121,13 @@ public static class HostWake
         return await ReadAsync(ct) with { RestartNeeded = restart };
     }
 
-    internal static bool KeywordsReady(IReadOnlyDictionary<string, string> values) =>
-        values.Count > 0 && values.Values.All(v => v == "1");
+    private static async Task<bool> SupportedAsync(NetworkInterface card, Dictionary<string, string> values, CancellationToken ct) =>
+        values.Count > 0 || Listed(await PowerCfgAsync(ct, "/devicequery", "wake_programmable"), card.Description) == true;
+
+    internal static bool KeywordsReady(IReadOnlyDictionary<string, string> values) => values.Values.All(v => v == "1");
 
     /// <summary>Whether powercfg lists this card. Null when its name cannot be compared (console encoding).</summary>
-    internal static bool? Armed(string? devices, string card) =>
+    internal static bool? Listed(string? devices, string card) =>
         devices is null || !card.All(char.IsAscii) ? null
             : devices.Split('\n').Any(line => line.Trim().Equals(card, StringComparison.OrdinalIgnoreCase));
 

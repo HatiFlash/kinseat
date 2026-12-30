@@ -37,7 +37,7 @@ public class HostWakeTests
     [Fact]
     public void TheCardIsReadyOnlyWhenEveryDriverSettingAllowsIt()
     {
-        Assert.False(HostWake.KeywordsReady(new Dictionary<string, string>()));
+        Assert.True(HostWake.KeywordsReady(new Dictionary<string, string>()));
         Assert.True(HostWake.KeywordsReady(new Dictionary<string, string> { ["*WakeOnMagicPacket"] = "1" }));
         Assert.False(HostWake.KeywordsReady(new Dictionary<string, string>
             { ["*WakeOnMagicPacket"] = "1", ["S5WakeOnLan"] = "0" }));
@@ -47,10 +47,10 @@ public class HostWakeTests
     public void TheCardIsFoundInTheListOfPowercfg()
     {
         const string list = "Souris HID (004)\r\nExample 2.5GbE Family Controller #2\r\n\r\n";
-        Assert.True(HostWake.Armed(list, "Example 2.5GbE Family Controller #2"));
-        Assert.False(HostWake.Armed(list, "Example 2.5GbE Family Controller"));
-        Assert.Null(HostWake.Armed(list, "Contrôleur réseau"));
-        Assert.Null(HostWake.Armed(null, "Example"));
+        Assert.True(HostWake.Listed(list, "Example 2.5GbE Family Controller #2"));
+        Assert.False(HostWake.Listed(list, "Example 2.5GbE Family Controller"));
+        Assert.Null(HostWake.Listed(list, "Contrôleur réseau"));
+        Assert.Null(HostWake.Listed(null, "Example"));
     }
 
     [Fact]
