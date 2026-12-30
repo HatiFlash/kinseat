@@ -408,6 +408,15 @@ pub fn srvcert_in_ini(text: &str, uuid: &str) -> Option<String> {
         .and_then(|(index, _)| certs.remove(&index))
 }
 
+/// The PEM block of a stored value, whether its line breaks are escaped (INI) or real (registry).
+fn pem_in(value: &str) -> Option<String> {
+    let pem = value.replace("\\n", "\n").replace('\r', "");
+    let start = pem.find("-----BEGIN ")?;
+    let last = pem.rfind("-----END ")?;
+    let end = last + 9 + pem[last + 9..].find("-----")? + 5;
+    (start < last).then(|| pem[start..end].to_owned())
+}
+
 /// Private key of this device, from QSettings INI text: the one Moonlight streams with.
 pub fn client_key_in_ini(text: &str) -> Option<String> {
     let mut general = false;
@@ -415,21 +424,24 @@ pub fn client_key_in_ini(text: &str) -> Option<String> {
         if line.starts_with('[') {
             general = line == "[General]";
         } else if let Some(value) = line.strip_prefix("key=").filter(|_| general) {
-            let pem = value.replace("\\n", "\n");
-            let start = pem.find("-----BEGIN ")?;
-            let last = pem.rfind("-----END ")?;
-            let end = last + 9 + pem[last + 9..].find("-----")? + 5;
-            return (start < last).then(|| pem[start..end].to_owned());
+            return pem_in(value);
         }
     }
     None
 }
 
+/// Same order as [`paired_cert`]: Kinseat's own profile, then an installed Windows Moonlight.
 pub fn client_key() -> Option<String> {
-    settings_files()
+    let own = settings_files()
         .iter()
         .filter_map(|file| fs::read_to_string(file).ok())
-        .find_map(|text| client_key_in_ini(&text))
+        .find_map(|text| client_key_in_ini(&text));
+    #[cfg(windows)]
+    let own = own.or_else(|| {
+        let key = format!("HKCU\\Software\\{MOONLIGHT_ORG}\\Moonlight");
+        client_key_in_registry_text(&registry_dump(&[&key, "/v", "key"])?)
+    });
+    own
 }
 
 /// Removes the stored server certificate of host `uuid` from QSettings INI text, so that a new
@@ -468,46 +480,78 @@ pub fn without_srvcert(text: &str, uuid: &str) -> Option<String> {
     removed.then_some(out)
 }
 
-/// Server certificate stored in the registry by an installed (non-portable) Moonlight.
+/// `reg query` output of an installed (non-portable) Moonlight.
 #[cfg(windows)]
-fn srvcert_in_registry(uuid: &str) -> Option<String> {
+fn registry_dump(args: &[&str]) -> Option<String> {
     use std::os::windows::process::CommandExt;
     let out = Command::new("reg.exe")
-        .args([
-            "query",
-            &format!("HKCU\\Software\\{MOONLIGHT_ORG}\\Moonlight\\hosts"),
-            "/s",
-        ])
+        .arg("query")
+        .args(args)
         .creation_flags(0x0800_0000)
         .output()
         .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let (mut current_uuid, mut current_cert): (Option<String>, Option<String>) = (None, None);
-    let mut found = None;
-    let mut flush = |u: &mut Option<String>, c: &mut Option<String>| {
-        if u.as_deref().is_some_and(|u| u.eq_ignore_ascii_case(uuid)) {
-            found = c.take();
-        }
-        *u = None;
-        *c = None;
-    };
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Entries of a `reg query` output: one list of (name, data) per key. A PEM text holds line
+/// breaks, which `reg` prints as they are: such lines belong to the value above them.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn registry_entries(text: &str) -> Vec<Vec<(String, String)>> {
+    let mut keys: Vec<Vec<(String, String)>> = Vec::new();
     for line in text.lines() {
         if line.starts_with("HKEY_") {
-            flush(&mut current_uuid, &mut current_cert);
+            keys.push(Vec::new());
             continue;
         }
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 3 && parts[0] == "uuid" {
-            current_uuid = Some(parts[2].to_owned());
-        } else if parts.len() >= 3 && parts[0] == "srvcert" {
-            let cert = parts[2..].join(" ");
-            if registry_cert_is_usable(&cert) {
-                current_cert = Some(cert);
+        let Some(values) = keys.last_mut() else {
+            continue;
+        };
+        let mut parts = line.trim_start().splitn(3, "    ");
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(name), Some(kind), data)
+                if line.starts_with("    ") && kind.starts_with("REG_") =>
+            {
+                values.push((name.to_owned(), data.unwrap_or_default().to_owned()));
+            }
+            _ => {
+                if let Some((_, data)) = values.last_mut() {
+                    data.push('\n');
+                    data.push_str(line);
+                }
             }
         }
     }
-    flush(&mut current_uuid, &mut current_cert);
-    found
+    keys
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn srvcert_in_registry_text(text: &str, uuid: &str) -> Option<String> {
+    let value = |key: &[(String, String)], name: &str| {
+        key.iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, data)| data.trim().to_owned())
+    };
+    registry_entries(text)
+        .iter()
+        .find(|key| value(key, "uuid").is_some_and(|u| u.eq_ignore_ascii_case(uuid)))
+        .and_then(|key| value(key, "srvcert"))
+        .filter(|cert| registry_cert_is_usable(cert))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn client_key_in_registry_text(text: &str) -> Option<String> {
+    registry_entries(text)
+        .iter()
+        .flatten()
+        .find(|(name, _)| name == "key")
+        .and_then(|(_, data)| pem_in(data))
+}
+
+/// Server certificate stored in the registry by an installed (non-portable) Moonlight.
+#[cfg(windows)]
+fn srvcert_in_registry(uuid: &str) -> Option<String> {
+    let key = format!("HKCU\\Software\\{MOONLIGHT_ORG}\\Moonlight\\hosts");
+    srvcert_in_registry_text(&registry_dump(&[&key, "/s"])?, uuid)
 }
 
 /// The certificate Moonlight holds for a host, if it is paired with it.
@@ -1348,6 +1392,28 @@ mod tests {
         );
         assert!(stripped.contains("[General]\nuniqueid=ab\n"));
         assert_eq!(without_srvcert(ini, "zzz"), None);
+    }
+    #[test]
+    fn reads_multi_line_values_of_an_installed_moonlight() {
+        let text = "\r\nHKEY_CURRENT_USER\\Software\\M\\Moonlight\r\n    key    REG_SZ    @ByteArray(-----BEGIN PRIVATE KEY-----\nYWJj\n-----END PRIVATE KEY-----\n)\r\n\r\nHKEY_CURRENT_USER\\Software\\M\\Moonlight\\hosts\\1\r\n    hostname    REG_SZ    \r\n    srvcert    REG_SZ    @ByteArray(-----BEGIN CERTIFICATE-----\nb25l\n-----END CERTIFICATE-----\n)\r\n    uuid    REG_SZ    AAA\r\n\r\nHKEY_CURRENT_USER\\Software\\M\\Moonlight\\hosts\\2\r\n    uuid    REG_SZ    BBB\r\n    srvcert    REG_SZ    @ByteArray()\r\n";
+        assert_eq!(
+            client_key_in_registry_text(text).as_deref(),
+            Some("-----BEGIN PRIVATE KEY-----\nYWJj\n-----END PRIVATE KEY-----")
+        );
+        assert!(srvcert_in_registry_text(text, "aaa").is_some_and(|c| c.contains("b25l")));
+        assert_eq!(srvcert_in_registry_text(text, "BBB"), None);
+        assert_eq!(srvcert_in_registry_text(text, "CCC"), None);
+    }
+    /// Lit le vrai registre : valeurs posées par le script du labo.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs values in the registry"]
+    fn live_registry() {
+        println!(
+            "LIVE cle={:?} certificat={}",
+            client_key().map(|k| k.lines().count()),
+            paired_cert("LIVE-1").is_some()
+        );
     }
     #[test]
     fn registry_rejects_only_clearly_empty_certificates() {
