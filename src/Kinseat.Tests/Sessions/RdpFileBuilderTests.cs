@@ -25,6 +25,14 @@ public class RdpFileBuilderTests
         Assert.Contains("desktopheight:i:720", rdp);
     }
 
+    // Two seats sending each other their redirected printers never stop creating new ones.
+    [Fact]
+    public void Printers_are_never_redirected_between_seats()
+    {
+        Assert.Contains("redirectprinters:i:0\r\n", RdpFileBuilder.Build(AudioMode.PerSession, null));
+        Assert.Contains("redirectprinters:i:0\r\n", RdpFileBuilder.Build(AudioMode.SharedHost, null));
+    }
+
     // smart sizing and dynamic resolution let the session's resolution follow the mstsc WINDOW,
     // which is hidden and minimized here. Left on, a window nobody ever sees would dictate the
     // resolution a player streams at.

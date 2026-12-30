@@ -169,6 +169,11 @@ public static class RdpFileBuilder
             "authentication level:i:0\r\n" +
             "prompt for credentials:i:0\r\n" +
             $"audiomode:i:{audio}\r\n" +
+            // On by default in mstsc. Each seat then receives the printers of the others, which send
+            // them back: with two seats the list grows without end, and the print spooler and the
+            // antivirus each keep a core busy (measured 2026-12-30). Host printers are installed on
+            // the same Windows, so seats see them without any redirection.
+            "redirectprinters:i:0\r\n" +
             // The mstsc window is hidden — RDP stream quality has zero user-visible impact.
             // These settings minimize TermService encoding CPU on the host:
             //   session bpp:i:8      → 8-bit color (256 colors): 1/4 the pixel data vs 32-bit
