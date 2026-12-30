@@ -767,6 +767,7 @@ impl Kinseat {
                         "seat.autostart.set" => {
                             s.auto_start = params["enabled"].as_bool().unwrap_or(false)
                         }
+                        "seat.playerStart.set" => s.player_can_start = params["enabled"].as_bool(),
                         "seat.preset.set" => {
                             s.nvenc_preset = params["preset"].as_str().map(str::to_owned)
                         }
@@ -1972,6 +1973,13 @@ impl Kinseat {
                         command = Some(("seat.autostart.set", serde_json::json!({"enabled": auto})));
                     }
                     ui.label(theme::text("Sinon, elle reste arrêtée jusqu’à ce que vous cliquiez sur « Démarrer la place ».", 12.0, theme::SECONDARY));
+                    if let Some(mut allowed) = seat.player_can_start {
+                        ui.add_space(8.0);
+                        if ui.add_enabled(!busy, egui::Checkbox::new(&mut allowed, "Le joueur peut démarrer sa place")).changed() {
+                            command = Some(("seat.playerStart.set", serde_json::json!({"enabled": allowed})));
+                        }
+                        ui.label(theme::text("Depuis son Client, quand la place est arrêtée. Si vous fermez la place, elle reste fermée, même après un redémarrage du PC, jusqu’à ce que vous la rouvriez.", 12.0, theme::SECONDARY));
+                    }
                     ui.add_space(14.0);
                     ui.label(theme::title("Qualité de l’image", 15.0));
                     let current = seat.nvenc_preset.clone().unwrap_or_else(|| "Balanced".into());

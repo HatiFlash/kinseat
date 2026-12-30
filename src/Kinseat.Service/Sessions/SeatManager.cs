@@ -317,7 +317,7 @@ public sealed class SeatManager
                     await BroadcastState(seat);
                     _logger.LogInformation("Seat {Id}: re-adopted ACTIVE session {Session}", seat.Id, session);
                 }
-                else if (seat.AutoStart)
+                else if (seat.AutoStart && !seat.ClosedByHost)
                 {
                     // Reuse the exact saved seat and port, not a fresh Guid/port block.
                     await ProvisionSeatAsync(new SeatRequest
@@ -350,6 +350,32 @@ public sealed class SeatManager
         lock (_restoreLock) { _pendingRestore.Clear(); }
     }
 
+    /// <summary>
+    /// Save one seat now. <see cref="SaveDefinitions"/> only covers running seats, so a choice
+    /// made on a stopped seat, or the closing of one, would otherwise be lost at the next restart.
+    /// </summary>
+    private void SaveDefinition(SeatInfo seat)
+    {
+        try { _definitions?.Upsert(seat); }
+        catch (Exception ex) { _logger.LogError(ex, "Seat {Id}: failed to save definition", seat.Id); }
+    }
+
+    public void SetPlayerCanStart(SeatInfo seat, bool allowed)
+    {
+        seat.PlayerCanStart = allowed;
+        SaveDefinition(seat);
+    }
+
+    /// <summary>The seat whose streaming server has this id, with the certificates paired to it.</summary>
+    internal (SeatInfo Seat, IReadOnlyList<string> Certificates)? FindSeatByServerId(Guid serverId)
+    {
+        foreach (var seat in _seats.Values)
+            if (_configBuilder.ReadPairing(seat.AccountName, _options.ApolloConfigDir) is { } pairing
+                && pairing.ServerId == serverId)
+                return (seat, pairing.Certificates);
+        return null;
+    }
+
     internal void SaveDefinitions()
     {
         if (_definitions is null) return;
@@ -373,7 +399,7 @@ public sealed class SeatManager
             seat.SessionId = session;
             await adopt(seat, ct);
         }
-        else if (seat.AutoStart)
+        else if (seat.AutoStart && !seat.ClosedByHost)
             await autoStart(seat, ct);
         else
             seat.Status = SeatStatus.Idle;
@@ -557,6 +583,11 @@ public sealed class SeatManager
                     throw new CapacityExhaustedException($"Maximum seat count ({_options.MaxSeats}) reached.");
                 // Claims the account and one place in the limit, before anything slow.
                 seat.TransitionTo(SeatStatus.Provisioning, _logger);
+            }
+            if (seat.ClosedByHost)
+            {
+                seat.ClosedByHost = false;
+                SaveDefinition(seat);
             }
 
             if (settings is not null)
@@ -1158,6 +1189,9 @@ public sealed class SeatManager
         var seat = LiveSeatAfterGate(seatId, "close");
         if (seat is null || IsDormant(seat.Status)) return;
 
+        // Before the cleanup: a service that stops halfway must not bring the seat back.
+        seat.ClosedByHost = true;
+        SaveDefinition(seat);
         seat.TransitionTo(SeatStatus.TearingDown, _logger);
         await BroadcastState(seat);
         await TeardownSeatInternalAsync(seat, CancellationToken.None, keepPort: true);

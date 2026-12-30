@@ -7,17 +7,19 @@ namespace MultiSeat.Service.Storage;
 internal sealed record SeatDefinition(
     Guid Id, string AccountName, int Width, int Height, int Fps, int PortBase,
     string? LaunchApp, NvencQualityPreset NvencPreset, int? ScaleFactorOverride,
-    bool AutoStart)
+    bool AutoStart, bool ClosedByHost = false, bool PlayerCanStart = true)
 {
     internal static SeatDefinition From(SeatInfo seat) => new(
         seat.Id, seat.AccountName, seat.Width, seat.Height, seat.Fps, seat.PortBase,
-        seat.LaunchApp, seat.NvencPreset, seat.ScaleFactorOverride, seat.AutoStart);
+        seat.LaunchApp, seat.NvencPreset, seat.ScaleFactorOverride, seat.AutoStart,
+        seat.ClosedByHost, seat.PlayerCanStart);
 
     internal SeatInfo ToSeat() => new()
     {
         Id = Id, AccountName = AccountName, Width = Width, Height = Height, Fps = Fps,
         PortBase = PortBase, LaunchApp = LaunchApp, NvencPreset = NvencPreset,
-        ScaleFactorOverride = ScaleFactorOverride, AutoStart = AutoStart
+        ScaleFactorOverride = ScaleFactorOverride, AutoStart = AutoStart,
+        ClosedByHost = ClosedByHost, PlayerCanStart = PlayerCanStart
     };
 }
 

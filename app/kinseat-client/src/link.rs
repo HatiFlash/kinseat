@@ -159,7 +159,7 @@ impl Watcher {
         match self.state {
             State::Checking | State::Ready { .. } => None,
             State::SeatStopped => Some(
-                "Le PC hôte est allumé, mais ta place est arrêtée. Demande à la personne qui le gère de cliquer sur « Démarrer la place ».",
+                "Le PC hôte est allumé, mais ta place est arrêtée.",
             ),
             State::Replaced => Some(
                 "Ta place a été recréée sur le PC hôte. Dans Paramètres, choisis « Oublier ce PC », puis refais une demande d’accès.",

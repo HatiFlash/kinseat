@@ -131,6 +131,9 @@ pub struct Seat {
     pub launch_app: Option<String>,
     #[serde(default)]
     pub auto_start: bool,
+    /// Absent d'un service antérieur à la 0.3.26, qui ne connaît pas ce réglage.
+    #[serde(default)]
+    pub player_can_start: Option<bool>,
     /// Qualité d'encodage NVENC : `Latency`, `Balanced` ou `Quality`.
     #[serde(default)]
     pub nvenc_preset: Option<String>,

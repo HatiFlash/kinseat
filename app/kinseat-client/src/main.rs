@@ -14,6 +14,7 @@ mod stream_panel;
 mod stream_windows;
 mod theme;
 mod updates;
+mod wake;
 
 use device::Device;
 use egui::{pos2, vec2, Align2, Color32, Key, RichText, Sense, Stroke, StrokeKind};
@@ -145,6 +146,7 @@ struct Client {
     addresses: Vec<String>,
     found: std::sync::mpsc::Receiver<String>,
     link: link::Watcher,
+    wake: wake::Wake,
     /// Réglages modifiés, pas encore écrits sur le disque.
     unsaved_since: Option<Instant>,
     /// Dernière recherche de Moonlight : instant, chemin saisi, programme trouvé.
@@ -1094,6 +1096,7 @@ impl Client {
             selected,
             addresses: Vec::new(),
             link: link::Watcher::default(),
+            wake: wake::Wake::default(),
             unsaved_since: None,
             updates: updates::Panel::new(ctx, offline),
             engine_seen: None,

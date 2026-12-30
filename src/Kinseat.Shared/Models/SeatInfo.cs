@@ -144,6 +144,12 @@ public sealed class SeatInfo
 
     // Preset
     public bool AutoStart { get; set; } = false;
+
+    /// <summary>The host closed this seat: only the host opens it again, not a player, not a restart.</summary>
+    public bool ClosedByHost { get; set; }
+
+    /// <summary>A device paired to this seat may start it while it is stopped.</summary>
+    public bool PlayerCanStart { get; set; } = true;
     public NvencQualityPreset NvencPreset { get; set; } = NvencQualityPreset.Balanced;
     public GraphicsProfile GraphicsProfile { get; set; } = GraphicsProfile.Balanced;
     public int VramBudgetMb { get; set; } = 3072;

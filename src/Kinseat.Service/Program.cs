@@ -431,6 +431,7 @@ builder.Services.AddHostedService<MultiSeat.Service.Sessions.SeatRestoreService>
 builder.Services.AddHostedService<MultiSeat.Service.Ipc.AdminPipeServer>();
 // Join requests from Kinseat clients on the LAN (TCP 47960); the Host app accepts or refuses them over the pipe.
 builder.Services.AddSingleton(sp => new MultiSeat.Service.Ipc.JoinRequestStore(sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddSingleton<MultiSeat.Service.Ipc.PlayerStart>();
 builder.Services.AddHostedService<MultiSeat.Service.Ipc.JoinRequestListener>();
 
 // ── Update notifications (off by default) ────────────────────────────

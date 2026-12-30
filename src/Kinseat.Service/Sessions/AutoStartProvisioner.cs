@@ -50,6 +50,13 @@ public sealed class AutoStartProvisioner
     /// <param name="trigger">Why this runs, for the log ("service startup", "resume", ...).</param>
     public Task<SeatInfo?> ProvisionAsync(SeatPreset preset, string trigger, CancellationToken ct)
     {
+        if (_seatManager.GetAllSeats().Any(s => s.ClosedByHost
+                && string.Equals(s.AccountName, preset.AccountName, StringComparison.OrdinalIgnoreCase)))
+        {
+            _logger.LogInformation("Auto-start ({Trigger}): '{Account}' was closed by the host and stays closed",
+                trigger, preset.AccountName);
+            return Task.FromResult<SeatInfo?>(null);
+        }
         if (HasRunningSeatForAccount(_seatManager.GetAllSeats(), preset.AccountName))
         {
             _logger.LogDebug("Auto-start ({Trigger}): skipping preset for '{Account}' — seat already exists",

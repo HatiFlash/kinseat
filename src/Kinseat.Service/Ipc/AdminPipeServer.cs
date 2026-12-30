@@ -542,6 +542,9 @@ public sealed class AdminPipeServer(
                             case "seat.autostart.set":
                                 SeatEndpoints.SetAutoStart(seat, parameters.GetProperty("enabled").GetBoolean(), presets);
                                 return new { autoStart = seat.AutoStart };
+                            case "seat.playerStart.set":
+                                seats.SetPlayerCanStart(seat, parameters.GetProperty("enabled").GetBoolean());
+                                return new { playerCanStart = seat.PlayerCanStart };
                             case "seat.preset.set":
                             {
                                 var quality = Enum.Parse<NvencQualityPreset>(parameters.GetProperty("preset").GetString()!);
@@ -695,6 +698,7 @@ internal static class AdminDispatcher
                 "accounts.list" or "account.create" or "account.delete" or "seat.create" or "seat.delete" or
                 "diagnostics.export" or "diagnostics.getLevel" or "diagnostics.setLevel" or
                 "host.refreshRate.get" or "host.refreshRate.set" or "seat.autostart.set" or
+                "seat.playerStart.set" or
                 "seat.preset.set" or "seat.resolution.set" or "seat.graphics.set" or "seat.repair" or
                 "seat.lightening.set" or "seat.lightening.report" or
                 "gpu.budget" or "gpu.budget.setReserve" or
@@ -724,7 +728,7 @@ internal static class AdminDispatcher
                 "settings.set" => new[] { "preview" },
                 "diagnostics.setLevel" => new[] { "level" },
                 "host.refreshRate.set" => new[] { "intervalMs" },
-                "seat.autostart.set" => new[] { "seatId", "enabled" },
+                "seat.autostart.set" or "seat.playerStart.set" => new[] { "seatId", "enabled" },
                 "seat.preset.set" => new[] { "seatId", "preset" },
                 "seat.lightening.set" => new[] { "seatId", "emptyDesktop", "blockStartupApps", "blockVendorUtilities", "closeWindhawkTray" },
                 "seat.resolution.set" => new[] { "seatId", "width", "height" },
@@ -799,7 +803,7 @@ internal static class AdminDispatcher
             if (method == "seat.delete" && parameters.TryGetProperty("purgeAccount", out var purge) &&
                 purge.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 return Error(requestId, "invalid_params", "purgeAccount doit être un booléen");
-            if (method == "seat.autostart.set" &&
+            if (method is "seat.autostart.set" or "seat.playerStart.set" &&
                 parameters.GetProperty("enabled").ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 return Error(requestId, "invalid_params", "Valeur invalide");
             if (method == "seat.lightening.set" &&

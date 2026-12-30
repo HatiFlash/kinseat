@@ -135,6 +135,7 @@ impl Client {
             self.settings.linked_place = Some(place.clone());
             self.settings.linked_uuid.clear();
             self.link.reset();
+            self.wake = Default::default();
             self.selected = Some(place);
             self.notice = None;
             self.persist();
@@ -761,8 +762,22 @@ impl Client {
         } else {
             self.settings.app_name.clone()
         };
-        let status = self.link.label();
-        let advice = self.link.advice();
+        let stopped = self.link.state == crate::link::State::SeatStopped;
+        self.wake
+            .poll(matches!(self.link.state, crate::link::State::Ready { .. }));
+        let waking = self.wake.busy();
+        let (status, advice) = if waking {
+            (
+                "Démarrage en cours…".to_owned(),
+                Some("Ta place démarre, cela prend environ une demi-minute."),
+            )
+        } else {
+            (self.link.label(), self.link.advice())
+        };
+        // Sans identifiant retenu, l'Hôte ne peut pas savoir de quelle place il s'agit.
+        let can_wake = stopped && !waking && !self.settings.linked_uuid.is_empty();
+        let wake_error = self.wake.error.clone().filter(|_| stopped);
+        let mut wake = false;
         let version = self
             .link
             .host_version
@@ -815,7 +830,16 @@ impl Client {
                     inspector_value(ui, "Qualité flux", &quality);
                     if let Some(advice) = advice {
                         space(ui, 8.0);
-                        text(ui, advice, 13.0, t::WARN);
+                        text(
+                            ui,
+                            advice,
+                            13.0,
+                            if waking { t::SECONDARY } else { t::WARN },
+                        );
+                    }
+                    if let Some(error) = &wake_error {
+                        space(ui, 8.0);
+                        text(ui, error, 13.0, t::ERR);
                     }
                     if let Some(version) = &version {
                         space(ui, 8.0);
@@ -824,7 +848,9 @@ impl Client {
                     space(ui, 20.0);
                     if self.playing || self.launching {
                         stop = wide_button(ui, "Arrêter", false);
-                    } else if !game.is_empty() {
+                    } else if can_wake {
+                        wake = wide_button(ui, "Démarrer ma place", true);
+                    } else if !game.is_empty() && !waking {
                         launch = wide_button(ui, &format!("Lancer {game}"), true);
                     }
                     settings = wide_button(ui, "Régler qualité & audio", false);
@@ -835,6 +861,9 @@ impl Client {
             if let Some(tx) = self.stop_tx.take() {
                 let _ = tx.send(());
             }
+        }
+        if wake {
+            self.wake.begin(&place, &self.settings.linked_uuid);
         }
         if launch {
             // La fenêtre a pu changer d'écran depuis le démarrage.

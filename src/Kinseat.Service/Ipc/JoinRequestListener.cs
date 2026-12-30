@@ -11,10 +11,12 @@ namespace MultiSeat.Service.Ipc;
 /// <summary>
 /// LAN listener for join requests (docs/join-requests.md). Its own Kestrel instance on
 /// <see cref="Constants.JoinRequestPort"/>, separate from the loopback admin API, serving exactly
-/// five routes and no API key: a request grants nothing until the Host app accepts it.
+/// seven routes and no API key: a request grants nothing until the Host app accepts it, and
+/// starting a seat takes the signature of a device already paired to it (<see cref="PlayerStart"/>).
 /// </summary>
 public sealed class JoinRequestListener(
     JoinRequestStore store, SeatManager seats, NoticeScheduler notices, TimeProvider clock,
+    PlayerStart playerStart, Gpu.GpuBudgetService gpuBudget, IHostApplicationLifetime lifetime,
     ILogger<JoinRequestListener> logger) : BackgroundService
 {
     internal const int MaxBodyBytes = 4096;
@@ -124,7 +126,83 @@ public sealed class JoinRequestListener(
             await PinAsync(ctx, pinId);
             return;
         }
+        if (parts is ["seat", "challenge" or "start"])
+        {
+            if (!HttpMethods.IsPost(method)) { await WriteAsync(ctx, 405, null); return; }
+            await SeatStartAsync(ctx, parts[1] == "start");
+            return;
+        }
         await WriteAsync(ctx, 404, null);
+    }
+
+    private async Task SeatStartAsync(HttpContext ctx, bool start)
+    {
+        using var doc = await ReadJsonAsync(ctx);
+        if (doc is null || !Guid.TryParse(Str(doc.RootElement, "server"), out var server))
+        {
+            await WriteAsync(ctx, 400, new { error = "invalid_request" });
+            return;
+        }
+        var address = RemoteAddress(ctx);
+        if (!start)
+        {
+            // Same answer for an unknown server: this route says nothing about the seats.
+            var challenge = playerStart.Issue(server, address);
+            await (challenge is null ? WriteAsync(ctx, 429, new { error = "too_many_requests" })
+                : WriteAsync(ctx, 200, new { nonce = challenge }));
+            return;
+        }
+        var nonce = Str(doc.RootElement, "nonce");
+        byte[]? signature = null;
+        try { signature = Convert.FromHexString(Str(doc.RootElement, "signature") ?? ""); }
+        catch (FormatException) { /* refused below */ }
+        if (nonce is null || signature is not { Length: > 0 })
+        {
+            await WriteAsync(ctx, 400, new { error = "invalid_request" });
+            return;
+        }
+        if (!playerStart.Consume(nonce, server, address) || seats.FindSeatByServerId(server) is not { } found
+            || !PlayerStart.IsPaired(found.Certificates, server, nonce, signature))
+        {
+            await WriteAsync(ctx, 403, new { error = "not_paired" });
+            return;
+        }
+        var seat = found.Seat;
+        var refusal = PlayerStart.Refusal(seat);
+        if (refusal == "starting") { await WriteAsync(ctx, 202, new { status = "starting" }); return; }
+        if (refusal is not null) { await WriteAsync(ctx, 409, new { error = refusal }); return; }
+        if (!playerStart.TryUseStart(seat.Id)) { await WriteAsync(ctx, 429, new { error = "too_many_starts" }); return; }
+
+        logger.LogInformation("Seat {Id}: start asked by a paired device at {Address}", seat.Id, address);
+        // Takes about 30 s: answer now, the Client watches the seat come up.
+        var work = StartSeatAsync(seat, lifetime.ApplicationStopping);
+        if (await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(2), ctx.RequestAborted)) == work
+            && await work is { } error)
+        {
+            await WriteAsync(ctx, 409, new { error });
+            return;
+        }
+        await WriteAsync(ctx, 202, new { status = "starting" });
+    }
+
+    /// <summary>Null when the seat started, otherwise the reason given to the player.</summary>
+    private async Task<string?> StartSeatAsync(SeatInfo seat, CancellationToken ct)
+    {
+        try
+        {
+            using var starting = await gpuBudget.AcquireMutationAsync(ct);
+            // Another start or a closing may have gone first while this one waited.
+            if (PlayerStart.Refusal(seat) is { } refusal) return refusal == "starting" ? null : refusal;
+            gpuBudget.RequireRestartFits(seats.GetAllSeats(), seat);
+            await seats.RelaunchSeatAsync(seat.Id, ct);
+            return null;
+        }
+        catch (Exception ex) when (ex is AdminFault or CapacityExhaustedException) { return "host_full"; }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Seat {Id}: start asked by its player failed", seat.Id);
+            return "failed";
+        }
     }
 
     internal static async Task SessionAsync(HttpContext ctx, Guid id, JoinRequestStore store,

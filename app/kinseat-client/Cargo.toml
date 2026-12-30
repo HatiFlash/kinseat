@@ -17,6 +17,7 @@ mdns-sd = "0.11"
 flume = "0.11"
 rand = "0.8"
 sha2 = "0.10"
+rsa = { version = "0.9", features = ["sha2"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

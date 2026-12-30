@@ -45,6 +45,33 @@ public sealed class SeatPersistenceTests
     }
 
     [Fact]
+    public async Task ClosedByHost_SurvivesARestart_AndBlocksAutoStart()
+    {
+        var folder = Directory.CreateTempSubdirectory("seat-closed-").FullName;
+        var path = Path.Combine(folder, "seats.json");
+        try
+        {
+            Store(path).Upsert(new SeatInfo
+            { AccountName = "ks-test1", PortBase = 48130, AutoStart = true, ClosedByHost = true, PlayerCanStart = false });
+            var saved = Assert.Single(Store(path).GetAll());
+            Assert.True(saved.ClosedByHost);
+            Assert.False(saved.PlayerCanStart);
+            var restored = await SeatManager.RestoreDecisionAsync(saved, _ => -1,
+                (_, _) => throw new InvalidOperationException("adopted"),
+                (_, _) => throw new InvalidOperationException("started"), CancellationToken.None);
+            Assert.Equal(SeatStatus.Idle, restored.Status);
+
+            // Written by 0.3.25: neither field exists.
+            File.WriteAllText(path, System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(path),
+                ",\"(ClosedByHost|PlayerCanStart)\":(true|false)", ""));
+            var old = Assert.Single(Store(path).GetAll());
+            Assert.False(old.ClosedByHost);
+            Assert.True(old.PlayerCanStart);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
     public void CorruptFile_IsQuarantined_AndDoesNotCrashStartup()
     {
         var folder = Path.Combine(Path.GetTempPath(), "seat-persist-" + Guid.NewGuid().ToString("N"));

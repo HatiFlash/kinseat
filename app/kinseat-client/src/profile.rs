@@ -8,7 +8,7 @@ pub const PSEUDO_MAX: usize = 24;
 pub const PIN_MIN: usize = 4;
 pub const PIN_MAX: usize = 8;
 
-fn to_hex(bytes: &[u8]) -> String {
+pub fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut out, b| {
         use std::fmt::Write;
         let _ = write!(out, "{b:02x}");

@@ -408,6 +408,30 @@ pub fn srvcert_in_ini(text: &str, uuid: &str) -> Option<String> {
         .and_then(|(index, _)| certs.remove(&index))
 }
 
+/// Private key of this device, from QSettings INI text: the one Moonlight streams with.
+pub fn client_key_in_ini(text: &str) -> Option<String> {
+    let mut general = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            general = line == "[General]";
+        } else if let Some(value) = line.strip_prefix("key=").filter(|_| general) {
+            let pem = value.replace("\\n", "\n");
+            let start = pem.find("-----BEGIN ")?;
+            let last = pem.rfind("-----END ")?;
+            let end = last + 9 + pem[last + 9..].find("-----")? + 5;
+            return (start < last).then(|| pem[start..end].to_owned());
+        }
+    }
+    None
+}
+
+pub fn client_key() -> Option<String> {
+    settings_files()
+        .iter()
+        .filter_map(|file| fs::read_to_string(file).ok())
+        .find_map(|text| client_key_in_ini(&text))
+}
+
 /// Removes the stored server certificate of host `uuid` from QSettings INI text, so that a new
 /// pairing with the same host (same certificate) can be told apart from a stale one.
 pub fn without_srvcert(text: &str, uuid: &str) -> Option<String> {

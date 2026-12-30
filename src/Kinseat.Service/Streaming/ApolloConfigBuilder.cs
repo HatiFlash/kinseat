@@ -1260,6 +1260,42 @@ public sealed class ApolloConfigBuilder
         }
     }
 
+    /// <summary>Id of a seat's streaming server and the certificates of its paired devices.</summary>
+    internal (Guid ServerId, IReadOnlyList<string> Certificates)? ReadPairing(string accountName, string configDir)
+    {
+        var statePath = GetStateFilePath(accountName, configDir);
+        try
+        {
+            return File.Exists(statePath) ? ParsePairing(File.ReadAllText(statePath)) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Failed to read pairing state from {Path}", statePath);
+            return null;
+        }
+    }
+
+    internal static (Guid ServerId, IReadOnlyList<string> Certificates)? ParsePairing(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement.GetProperty("root");
+            if (!Guid.TryParse(root.GetProperty("uniqueid").GetString(), out var id)) return null;
+            var certificates = new List<string>();
+            if (root.TryGetProperty("named_devices", out var devices)
+                && devices.ValueKind == System.Text.Json.JsonValueKind.Array)
+                foreach (var device in devices.EnumerateArray())
+                    if (device.TryGetProperty("cert", out var cert) && cert.GetString() is { Length: > 0 } pem)
+                        certificates.Add(pem);
+            return (id, certificates);
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Removes a single paired Moonlight client by name from sunshine_state.json.
     /// Returns true if a matching entry was found and removed.
