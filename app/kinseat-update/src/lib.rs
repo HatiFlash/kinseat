@@ -4,6 +4,7 @@
 //! [`Updater::check`] / [`Updater::install`]. Rien n'est téléchargé sans clic de l'utilisateur.
 pub mod autostart;
 mod http;
+mod signing;
 
 use sha2::{Digest, Sha256};
 use std::{
@@ -58,6 +59,7 @@ struct Setup {
     url: String,
     size: u64,
     sums_url: String,
+    sig_url: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,7 +118,8 @@ fn newer(
         None => None,
         // Version en cours de mise en ligne : ne rien proposer tant que les fichiers manquent.
         Some(name) => {
-            let (Some((url, size)), Some((sums_url, _))) = (asset(&name), asset("SHA256SUMS"))
+            let (Some((url, size)), Some((sums_url, _)), Some((sig_url, _))) =
+                (asset(&name), asset("SHA256SUMS"), asset("SHA256SUMS.sig"))
             else {
                 return Ok(None);
             };
@@ -128,6 +131,7 @@ fn newer(
                 url,
                 size,
                 sums_url,
+                sig_url,
             })
         }
     };
@@ -145,8 +149,18 @@ fn expected_hash(sums: &str, name: &str) -> Option<String> {
     })
 }
 
-fn download(setup: &Setup, progress: &mut dyn FnMut(u8)) -> Result<(PathBuf, String), String> {
+fn download(
+    version: &str,
+    setup: &Setup,
+    progress: &mut dyn FnMut(u8),
+) -> Result<(PathBuf, String), String> {
     let sums = http::get(&setup.sums_url, 64 * 1024, &mut |_| {})?;
+    let signature = http::get(&setup.sig_url, 1024, &mut |_| {})?;
+    if !signing::valid(version, &sums, &signature) {
+        return Err(
+            "La signature de cette mise à jour n'est pas valable : rien n'a été installé.".into(),
+        );
+    }
     let expected = expected_hash(&String::from_utf8_lossy(&sums), &setup.name)
         .ok_or("Empreinte de l'installateur absente : rien n'a été téléchargé.")?;
     let mut last = 0;
@@ -241,6 +255,7 @@ impl Updater {
                 url: String::new(),
                 size: 1,
                 sums_url: String::new(),
+                sig_url: String::new(),
             }),
         }));
     }
@@ -299,7 +314,7 @@ impl Updater {
         });
         let (state, wake) = (self.state.clone(), self.wake.clone());
         std::thread::spawn(move || {
-            let result = download(&setup, &mut |percent| {
+            let result = download(&version, &setup, &mut |percent| {
                 publish(
                     &state,
                     &wake,
@@ -352,7 +367,11 @@ mod tests {
 
     #[test]
     fn only_a_newer_complete_release_is_offered() {
-        let names = ["Kinseat-Host-Setup-0.3.26.exe", "SHA256SUMS"];
+        let names = [
+            "Kinseat-Host-Setup-0.3.26.exe",
+            "SHA256SUMS",
+            "SHA256SUMS.sig",
+        ];
         let found = newer(&release("v0.3.26", &names), "0.3.25", host)
             .unwrap()
             .unwrap();
@@ -365,10 +384,12 @@ mod tests {
         assert!(newer(&release("v0.3.25", &names), "0.3.25", host)
             .unwrap()
             .is_none());
-        // Fichiers pas encore tous en ligne.
-        assert!(newer(&release("v0.3.26", &names[..1]), "0.3.25", host)
-            .unwrap()
-            .is_none());
+        // Fichiers pas encore tous en ligne, ou version pas encore signée.
+        for missing in [&names[..1], &names[..2]] {
+            assert!(newer(&release("v0.3.26", missing), "0.3.25", host)
+                .unwrap()
+                .is_none());
+        }
         // Sans installateur pour la plateforme, la version est signalée quand même.
         assert!(!newer(&release("v0.3.26", &[]), "0.3.25", |_| None)
             .unwrap()
@@ -382,7 +403,8 @@ mod tests {
     fn files_hosted_elsewhere_are_refused() {
         let json = serde_json::json!({"tag_name": "v0.3.26", "assets": [
             {"name": "Kinseat-Host-Setup-0.3.26.exe", "size": 10, "browser_download_url": "https://example.com/a.exe"},
-            {"name": "SHA256SUMS", "size": 10, "browser_download_url": "https://example.com/s"}]});
+            {"name": "SHA256SUMS", "size": 10, "browser_download_url": "https://example.com/s"},
+            {"name": "SHA256SUMS.sig", "size": 10, "browser_download_url": "https://example.com/g"}]});
         assert!(newer(&serde_json::to_vec(&json).unwrap(), "0.3.25", host)
             .unwrap()
             .is_none());
@@ -407,14 +429,17 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-    /// Réseau réel : vraie version publiée, téléchargement et empreinte, sans lancement.
+    /// Réseau réel : vraie version publiée, téléchargement, signature et empreinte, sans lancement.
     #[test]
     #[ignore]
     fn live_download_of_the_published_release() {
         let bytes = http::get(LATEST, 1024 * 1024, &mut |_| {}).unwrap();
         let found = newer(&bytes, "0.0.1", host).unwrap().unwrap();
         let mut seen = 0;
-        let (path, hash) = download(found.setup.as_ref().unwrap(), &mut |p| seen = p).unwrap();
+        let (path, hash) = download(&found.version, found.setup.as_ref().unwrap(), &mut |p| {
+            seen = p
+        })
+        .unwrap();
         println!("LIVE {} {hash} {}", found.version, path.display());
         assert_eq!(seen, 100);
     }

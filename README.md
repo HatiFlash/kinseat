@@ -100,7 +100,7 @@ Téléchargez les installateurs depuis la page des [versions (Releases)](https:/
 | `kinseat-client_<version>_amd64.deb` / `_linux-x64.tar.gz` | **Client** — Linux x64 (Debian 12 / Ubuntu 22.04 et plus récents, ou portable) | utilisateur normal |
 | `Kinseat-Client-<version>-macos-arm64.tar.gz` / `-x64.tar.gz` | **Client** — macOS Apple Silicon & Intel (`.app`) | utilisateur normal |
 
-Vérifiez les fichiers avec `SHA256SUMS`, publié avec chaque version. Pour mettre à jour depuis la 0.3.24 ou une version antérieure, installez la nouvelle version par-dessus l'ancienne, sans désinstaller d'abord. À partir de la 0.3.25, Kinseat cherche les nouvelles versions à chaque ouverture et propose un bouton **Mettre à jour** dans Paramètres (Hôte et Client, sous Windows).
+Vérifiez les fichiers avec `SHA256SUMS`, publié avec chaque version et signé (`SHA256SUMS.sig`) depuis la 0.3.25. Pour mettre à jour depuis la 0.3.24 ou une version antérieure, installez la nouvelle version par-dessus l'ancienne, sans désinstaller d'abord. À partir de la 0.3.25, Kinseat cherche les nouvelles versions à chaque ouverture et propose un bouton **Mettre à jour** dans Paramètres (Hôte et Client, sous Windows).
 
 ### Configuration recommandée pour le PC hôte
 
