@@ -32,6 +32,18 @@ public class PlayerStartTests
         key.SignData(PlayerStart.Message(server, nonce), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 
     [Fact]
+    public void TheVersionToldToPlayersIsTheInstallersOne()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "installer", "manifest.json")))
+            folder = folder.Parent;
+        Assert.NotNull(folder);
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder!.FullName, "installer", "manifest.json")));
+        Assert.Equal(manifest.RootElement.GetProperty("version").GetString(),
+            MultiSeat.Service.Updates.InstalledVersions.KinseatVersion);
+    }
+
+    [Fact]
     public void OnlyAPairedDeviceIsRecognisedAndOnlyForItsChallenge()
     {
         var (paired, pem) = Device();

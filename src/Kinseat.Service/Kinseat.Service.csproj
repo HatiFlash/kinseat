@@ -44,6 +44,24 @@
     </PropertyGroup>
   </Target>
 
+  <!--
+    version.txt numbers the upstream MultiSeat line, which its update check compares with. What a
+    player's Client compares itself with is the Kinseat version: the one of the installer.
+  -->
+  <Target Name="StampKinseatVersion" BeforeTargets="GetAssemblyAttributes;CoreGenerateAssemblyInfo"
+          Condition="Exists('$(MSBuildProjectDirectory)/../../installer/manifest.json')">
+    <PropertyGroup>
+      <KinseatManifest>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../../installer/manifest.json'))</KinseatManifest>
+      <KinseatVersion>$([System.Text.RegularExpressions.Regex]::Match($(KinseatManifest), '[0-9]+\.[0-9]+\.[0-9]+').Value)</KinseatVersion>
+    </PropertyGroup>
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>KinseatVersion</_Parameter1>
+        <_Parameter2>$(KinseatVersion)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+
   <Target Name="StampCommit" BeforeTargets="GetAssemblyVersion"
           Condition="Exists('$(MSBuildProjectDirectory)/../../.git')">
     <Exec Command="git rev-parse --short=9 HEAD" ConsoleToMSBuild="true" ContinueOnError="true"

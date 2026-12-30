@@ -176,8 +176,16 @@ fn version(raw: &str) -> Option<(u32, u32, u32)> {
     Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
+/// Numéro du projet d'origine, annoncé à tort par les Hôtes jusqu'à la 0.3.25.
+const UPSTREAM_VERSION: &str = "0.6.26";
+
 /// Conseil quand l'Hôte et ce Client n'ont pas la même version.
 pub fn version_advice(host: &str, client: &str) -> Option<String> {
+    if host == UPSTREAM_VERSION {
+        return (version(client)? > (0, 3, 25)).then(|| {
+            "Le PC hôte a une version plus ancienne que ce Client : il est à mettre à jour.".into()
+        });
+    }
     let (h, c) = (version(host)?, version(client)?);
     match h.cmp(&c) {
         std::cmp::Ordering::Equal => None,
@@ -251,6 +259,10 @@ mod tests {
     fn version_gap_names_the_side_to_update() {
         assert_eq!(version_advice("0.3.25", "0.3.25"), None);
         assert_eq!(version_advice("", "0.3.25"), None);
+        assert_eq!(version_advice("0.6.26", "0.3.25"), None);
+        assert!(version_advice("0.6.26", "0.3.26")
+            .unwrap()
+            .contains("il est à mettre à jour"));
         assert!(version_advice("0.4.0", "0.3.25")
             .unwrap()
             .contains("ce Client à jour"));

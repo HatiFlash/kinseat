@@ -95,8 +95,7 @@ public sealed class JoinRequestListener(
         if (parts is ["hello"])
         {
             if (!HttpMethods.IsGet(method)) { await WriteAsync(ctx, 405, null); return; }
-            var v = typeof(JoinRequestListener).Assembly.GetName().Version;
-            var version = v is null ? "0.0.0" : $"{v.Major}.{v.Minor}.{Math.Max(v.Build, 0)}";
+            var version = Updates.InstalledVersions.KinseatVersion;
             await WriteAsync(ctx, 200, new { kinseat = true, host = Environment.MachineName, version });
             return;
         }

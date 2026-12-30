@@ -41,6 +41,14 @@ public static class InstalledVersions
         typeof(InstalledVersions).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
 
     /// <summary>
+    /// The Kinseat version this service was built for, the same number as the Host app and the
+    /// Client; "0.0.0" in a build without the installer manifest.
+    /// </summary>
+    public static string KinseatVersion { get; } =
+        typeof(InstalledVersions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(a => a.Key == "KinseatVersion")?.Value is { Length: > 0 } v ? v : "0.0.0";
+
+    /// <summary>
     /// Parse a MultiSeat informational version. <c>1.0.0</c> is what a build without
     /// <c>version.txt</c> reports and matches no release, so it is "unknown", as is anything
     /// that does not parse.

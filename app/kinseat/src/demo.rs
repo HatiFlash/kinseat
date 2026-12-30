@@ -44,9 +44,9 @@ pub fn data() -> (Health, Vec<Seat>) {
         "topProcesses":[{"pid":42,"name":"Jeu","cpuPercent":25.0,"memoryMb":2600,"networkConnections":3}]
     })).expect("fixture santé");
     let seats = serde_json::from_value(serde_json::json!([
-        {"id":"1","accountName":"Camille","sessionId":3,"status":"Streaming","width":1920,"height":1080,"fps":60,"portBase":48100,"launchApp":"Rocket League","createdAt":"2026-11-13T18:00:00Z","autoStart":true,"viGEmControllerIndex":0,"graphicsProfile":"Balanced","vramBudgetMb":3072,"vramUsedMb":2048,"lightening":{"emptyDesktop":true,"blockStartupApps":true,"blockVendorUtilities":true,"closeWindhawkTray":true}},
-        {"id":"2","accountName":"Yanis","sessionId":4,"status":"Streaming","width":2560,"height":1440,"fps":60,"portBase":48130,"launchApp":"Minecraft","createdAt":"2026-11-13T18:10:00Z","autoStart":true,"viGEmControllerIndex":1,"graphicsProfile":"Quality","vramBudgetMb":4096,"vramUsedMb":3200},
-        {"id":"3","accountName":"Léa","sessionId":5,"status":"Ready","width":1920,"height":1080,"fps":60,"portBase":48160,"createdAt":"2026-11-13T18:15:00Z","autoStart":false,"graphicsProfile":"Economy","vramBudgetMb":2048}
+        {"id":"1","accountName":"Camille","sessionId":3,"status":"Streaming","width":1920,"height":1080,"fps":60,"portBase":48100,"launchApp":"Rocket League","createdAt":"2026-11-13T18:00:00Z","playerCanStart":true,"autoStart":true,"viGEmControllerIndex":0,"graphicsProfile":"Balanced","vramBudgetMb":3072,"vramUsedMb":2048,"lightening":{"emptyDesktop":true,"blockStartupApps":true,"blockVendorUtilities":true,"closeWindhawkTray":true}},
+        {"id":"2","accountName":"Yanis","sessionId":4,"status":"Streaming","width":2560,"height":1440,"fps":60,"portBase":48130,"launchApp":"Minecraft","createdAt":"2026-11-13T18:10:00Z","playerCanStart":true,"autoStart":true,"viGEmControllerIndex":1,"graphicsProfile":"Quality","vramBudgetMb":4096,"vramUsedMb":3200},
+        {"id":"3","accountName":"Léa","sessionId":5,"status":"Ready","width":1920,"height":1080,"fps":60,"portBase":48160,"createdAt":"2026-11-13T18:15:00Z","playerCanStart":true,"autoStart":false,"graphicsProfile":"Economy","vramBudgetMb":2048}
     ])).expect("fixture sièges");
     (health, seats)
 }
