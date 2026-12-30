@@ -159,5 +159,6 @@ public sealed class AutoStartProvisioner
     internal static bool IsWorthRetrying(Exception ex) => ex is not (
         ArgumentException
         or ResourceConflictException
+        or MultiSessionOutdatedException
         or CapacityExhaustedException);
 }

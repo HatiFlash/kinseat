@@ -32,6 +32,13 @@ internal sealed class ResourceConflictException : InvalidOperationException
 }
 
 /// <summary>
+/// A Windows update replaced the Remote Desktop component with a version the multi-session patch does
+/// not know. No seat can open until it is repaired, so trying again changes nothing.
+/// </summary>
+internal sealed class MultiSessionOutdatedException() : InvalidOperationException(
+    "Une mise à jour de Windows a désactivé les sessions multiples. Ouvrez Paramètres > Plusieurs sessions, puis « Réparer ».");
+
+/// <summary>
 /// The seat named by the request does not exist, or stopped existing while the operation waited
 /// for the per-seat lifecycle gate. The API maps this to <b>404 Not Found</b>.
 ///

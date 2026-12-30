@@ -171,6 +171,7 @@ public sealed class AccountManager
 
         _managedAccounts.TryAdd(username, account);
         SavePersistedAccounts();
+        HideFromLogonScreen(username);
         return account;
     }
 
@@ -273,6 +274,7 @@ public sealed class AccountManager
 
     public void ForgetPurgedAccount(string username)
     {
+        ForgetOnLogonScreen(username);
         _managedAccounts.TryRemove(username, out _);
         _credentials.TryRemove(username, out _);
         SavePersistedAccounts();
@@ -315,6 +317,7 @@ public sealed class AccountManager
             // on. See RemoveUserProfile for what counts as a normal case versus a logged warning.
             if (sid != null)
                 RemoveUserProfile(sid, username, _logger);
+            ForgetOnLogonScreen(username);
         }
         else
         {
@@ -469,6 +472,7 @@ public sealed class AccountManager
             try
             {
                 ApplySeatGroupMembership(account.Username);
+                HideFromLogonScreen(account.Username);
             }
             catch (Exception ex)
             {
@@ -478,6 +482,26 @@ public sealed class AccountManager
                     account.Username);
             }
         }
+    }
+
+    /// <summary>Only accounts Kinseat created: a linked account belongs to someone who signs in with it.</summary>
+    private void HideFromLogonScreen(string username)
+    {
+        try
+        {
+            if (IsManagedSeatAccount(username) && LogonScreen.Hide(username))
+                _logger.LogInformation("Seat account '{User}' is no longer listed on the sign-in screen", username);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not take '{User}' off the sign-in screen", username);
+        }
+    }
+
+    private void ForgetOnLogonScreen(string username)
+    {
+        try { LogonScreen.Forget(username); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Could not clean the sign-in screen entry of '{User}'", username); }
     }
 
     private void AddToGroup(string username, string groupName)

@@ -643,6 +643,11 @@ public sealed class SessionLauncher
             throw new InvalidOperationException(
                 "No active console session found. Ensure a display is connected and Windows is running.");
 
+        // Known to fail: say why at once instead of opening a connection that Windows would hold for
+        // 15 seconds as a request to replace the person at the PC.
+        if (!_rdpWrapper.EnsureMultiSession() && _rdpWrapper.OutdatedForWindows)
+            throw new MultiSessionOutdatedException();
+
         _logger.LogInformation(
             "Creating session for {Account} via RDP loopback (console session: {ConsoleSid})",
             accountName, consoleSessionId);

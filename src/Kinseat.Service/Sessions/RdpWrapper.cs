@@ -24,6 +24,12 @@ public sealed class RdpWrapper
         }
     }
 
+    /// <summary>
+    /// The patch is installed, but Windows was updated to a version it has no offsets for. Set by the
+    /// last <see cref="EnsureMultiSession"/>; every other reason (service still starting, no patch) is false.
+    /// </summary>
+    public bool OutdatedForWindows { get; private set; }
+
     private bool ReportState(bool state)
     {
         if (StateChanged(state)) _logger.LogInformation("RDP multi-session : {State}", state ? "disponible" : "indisponible");
@@ -70,6 +76,7 @@ public sealed class RdpWrapper
 
     public bool EnsureMultiSession()
     {
+        OutdatedForWindows = false;
         var build = Environment.OSVersion.Version.Build;
         // Detailed probes recur frequently; the public state is logged only on transition.
 
@@ -254,6 +261,7 @@ public sealed class RdpWrapper
                 return true;
             }
 
+            OutdatedForWindows = true;
             var section = $"[{version}]";
             if (StateChanged(false)) _logger.LogError(
                 "rdpwrap.ini has no {Section} section, so it carries no offsets for the " +

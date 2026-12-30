@@ -142,6 +142,7 @@ public class SeatRecoveryTests : IDisposable
         Assert.Equal(1, attempts);
         Assert.False(AutoStartProvisioner.IsWorthRetrying(new ResourceConflictException("taken")));
         Assert.False(AutoStartProvisioner.IsWorthRetrying(new CapacityExhaustedException("full")));
+        Assert.False(AutoStartProvisioner.IsWorthRetrying(new MultiSessionOutdatedException()));
         Assert.True(AutoStartProvisioner.IsWorthRetrying(new InvalidOperationException("no session")));
     }
 

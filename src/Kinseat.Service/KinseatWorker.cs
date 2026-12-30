@@ -298,6 +298,14 @@ public sealed class MultiSeatWorker : BackgroundService
             // One at a time, as before; each one retries a failed attempt (issue #87).
             foreach (var preset in autoStart)
                 await _autoStart.ProvisionAsync(preset, "service startup", ct);
+
+            // Every seat failed for the same reason. Once the host has repaired multi-session, from
+            // the settings or by updating Kinseat, bring them up without another click.
+            if (_rdpWrapper.EnsureMultiSession() || !_rdpWrapper.OutdatedForWindows) return;
+            do await Task.Delay(TimeSpan.FromSeconds(15), ct);
+            while (!_rdpWrapper.EnsureMultiSession());
+            foreach (var preset in _presets.GetAutoStart())
+                await _autoStart.ProvisionAsync(preset, "multi-session repaired", ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

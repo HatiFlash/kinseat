@@ -406,6 +406,13 @@ try {
         else{$last=@(Get-Content -LiteralPath $msProgress -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } }) | Select-Object -Last 1; Emit 'multisession' 'warning' "RDP Wrapper non retiré : $(if($last){$last.message}else{$proc.ExitCode})" 58}
         Remove-Item -LiteralPath $msProgress -Force -ErrorAction SilentlyContinue
     }
+    # Les comptes des places restent : les remontrer à l'écran d'accueil, où Kinseat les avait masqués.
+    $hidden='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
+    if(Test-Path -LiteralPath $hidden){
+        foreach($user in @(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Description -eq 'MultiSeat multi-seat account (managed)' })){
+            if((Get-Item -LiteralPath $hidden).GetValue($user.Name) -eq 0){Remove-ItemProperty -LiteralPath $hidden -Name $user.Name -ErrorAction SilentlyContinue}
+        }
+    }
     foreach($id in @($state.thirdParty)){
         if($id -eq 'apollo'){
             $apollo=Join-Path $env:ProgramFiles 'ApolloVibe'

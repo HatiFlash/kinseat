@@ -388,8 +388,15 @@ try {
         if($p.options.apollo -and $state.thirdParty -notcontains 'apollo' -and -not (Test-Path (Join-Path $env:ProgramFiles 'ApolloVibe/sunshine.exe'))) { Emit 'apollo' 'warning' 'Streaming indisponible tant qu''Apollo n''est pas installé' 80 }
         if($p.options.defender_exclusion) { Add-MpPreference -ExclusionPath $install; $state.defenderOwned=$true; Save-State }
     }
-    if ($p.options.rdpwrap) {
-        # Plusieurs sessions Windows (RDP Wrapper) : uniquement sur case cochée par l'utilisateur.
+    # Déjà activé par Kinseat avec l'accord de l'utilisateur, puis cassé par une mise à jour de Windows : réparer.
+    $msRepair=$false
+    $rdpDir=Join-Path $env:ProgramFiles 'RDP Wrapper'
+    if((Test-Path -LiteralPath (Join-Path $rdpDir 'kinseat-owned.json')) -and (Test-Path -LiteralPath (Join-Path $rdpDir 'rdpwrap.ini'))){
+        $termsrv=(Get-Item (Join-Path $env:SystemRoot 'System32\termsrv.dll')).VersionInfo.FileVersionRaw.ToString()
+        $msRepair=-not (Select-String -LiteralPath (Join-Path $rdpDir 'rdpwrap.ini') -SimpleMatch "[$termsrv]" -Quiet)
+    }
+    if ($p.options.rdpwrap -or $msRepair) {
+        # Plusieurs sessions Windows (RDP Wrapper) : sur case cochée par l'utilisateur, ou réparation.
         # Non bloquant : Kinseat reste installé ; l'option se réessaie depuis Paramètres.
         $start=[DateTime]::UtcNow
         Emit 'multisession' 'running' 'Activation de plusieurs sessions Windows (RDP Wrapper)' 88
@@ -412,7 +419,7 @@ try {
     Step 'registration' 95 {
         $uninstall='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Kinseat'
         New-Item $uninstall -Force | Out-Null
-        $values=@{DisplayName='Kinseat Hôte';DisplayVersion='0.3.27';Publisher='Kinseat';DisplayIcon=((Join-Path $install 'kinseat.exe')+',0');InstallLocation=$install;UninstallString=('"'+(Join-Path $install 'setup.exe')+'" --uninstall')}
+        $values=@{DisplayName='Kinseat Hôte';DisplayVersion='0.3.28';Publisher='Kinseat';DisplayIcon=((Join-Path $install 'kinseat.exe')+',0');InstallLocation=$install;UninstallString=('"'+(Join-Path $install 'setup.exe')+'" --uninstall')}
         foreach($name in $values.Keys){Set-ItemProperty $uninstall -Name $name -Value $values[$name]}
         foreach($name in @('NoModify','NoRepair')){Set-ItemProperty $uninstall -Name $name -Value 1 -Type DWord}
         $size=[int][Math]::Ceiling(((@(Get-ChildItem $install -File -Recurse | Measure-Object Length -Sum).Sum)/1KB))
