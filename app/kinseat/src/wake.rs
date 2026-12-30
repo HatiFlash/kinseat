@@ -8,10 +8,13 @@ pub struct Panel {
     pending: bool,
     /// Gardé jusqu'à la fermeture de l'application : le service relit ensuite des réglages déjà bons.
     restart: bool,
+    /// « Préparer ce PC » a déjà répondu : le proposer encore ne changerait rien.
+    prepared: bool,
+    preparing: bool,
 }
 
 /// État en une phrase, et vrai si le bouton de préparation a un effet.
-fn summary(wake: &HostWake) -> (String, egui::Color32, bool) {
+fn summary(wake: &HostWake, restart: bool, prepared: bool) -> (String, egui::Color32, bool) {
     let Some(card) = &wake.adapter else {
         return ("Aucune carte réseau connectée.".into(), theme::WARN, false);
     };
@@ -22,12 +25,24 @@ fn summary(wake: &HostWake) -> (String, egui::Color32, bool) {
             false,
         );
     }
+    if restart {
+        return (
+            "Réglages enregistrés. Redémarrez ce PC une fois pour les appliquer.".into(),
+            theme::WARN,
+            false,
+        );
+    }
     match (wake.adapter_ready, wake.fast_startup) {
         (true, false) => ("Windows est prêt.".into(), theme::OK, false),
         (true, true) => (
             "Le démarrage rapide de Windows bloque l'allumage après un arrêt.".into(),
             theme::WARN,
             true,
+        ),
+        (false, false) if prepared => (
+            format!("Windows n'autorise pas la carte réseau « {card} » à allumer ce PC. Mettez à jour son pilote, puis réessayez."),
+            theme::WARN,
+            false,
         ),
         (false, _) => (
             format!("La carte réseau « {card} » n'est pas autorisée à allumer le PC."),
@@ -40,6 +55,7 @@ fn summary(wake: &HostWake) -> (String, egui::Color32, bool) {
 impl Panel {
     pub fn received(&mut self, status: Result<HostWake, String>) {
         self.pending = false;
+        self.prepared |= std::mem::take(&mut self.preparing) && status.is_ok();
         self.restart |= status.as_ref().is_ok_and(|s| s.restart_needed);
         self.status = Some(status);
     }
@@ -71,15 +87,8 @@ impl Panel {
                     }
                 }
                 Some(Ok(wake)) => {
-                    let (line, color, can_prepare) = summary(wake);
+                    let (line, color, can_prepare) = summary(wake, self.restart, self.prepared);
                     ui.label(theme::text(line, 14.0, color));
-                    if self.restart {
-                        ui.label(theme::text(
-                            "Redémarrez ce PC une fois pour appliquer le réglage de la carte réseau.",
-                            14.0,
-                            theme::WARN,
-                        ));
-                    }
                     if wake.supported && wake.wireless {
                         note(ui, "Ce PC est en Wi-Fi : l'allumage à distance demande presque toujours un câble réseau.");
                     }
@@ -90,6 +99,7 @@ impl Panel {
                             .clicked()
                         {
                             command = Some(Command::WakePrepare);
+                            self.preparing = true;
                         }
                         note(ui, "Autorise la carte réseau à allumer le PC et désactive le démarrage rapide de Windows. Le PC mettra un peu plus de temps à démarrer.");
                     }
@@ -121,11 +131,16 @@ mod tests {
 
     #[test]
     fn the_button_is_offered_only_when_it_changes_something() {
-        assert!(!summary(&HostWake::default()).2);
-        assert!(!summary(&wake(false, false, true)).2);
-        assert!(!summary(&wake(true, true, false)).2);
-        assert!(summary(&wake(true, true, true)).2);
-        assert!(summary(&wake(true, false, false)).2);
+        let offered = |wake: &HostWake| summary(wake, false, false).2;
+        assert!(!offered(&HostWake::default()));
+        assert!(!offered(&wake(false, false, true)));
+        assert!(!offered(&wake(true, true, false)));
+        assert!(offered(&wake(true, true, true)));
+        assert!(offered(&wake(true, false, false)));
+        // Déjà fait : redémarrer d'abord, puis dire que Windows refuse au lieu de le reproposer.
+        assert!(!summary(&wake(true, false, false), true, true).2);
+        let (line, _, again) = summary(&wake(true, false, false), false, true);
+        assert!(!again && line.contains("pilote"));
     }
 
     #[test]
