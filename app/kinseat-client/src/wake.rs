@@ -173,6 +173,17 @@ mod tests {
         assert_eq!(engine::client_key_in_ini("[General]\nkey=\n"), None);
     }
 
+    /// Contre un vrai Hôte : KINSEAT_LIVE_ADDRESS et KINSEAT_LIVE_SERVER, profil Moonlight déjà associé.
+    #[test]
+    #[ignore = "needs a real host"]
+    fn live_start() {
+        let env = |name| std::env::var(name).unwrap();
+        println!(
+            "LIVE {:?}",
+            start(&env("KINSEAT_LIVE_ADDRESS"), &env("KINSEAT_LIVE_SERVER"))
+        );
+    }
+
     #[test]
     fn a_seat_closed_by_the_host_is_explained() {
         assert_eq!(outcome(202, ""), Ok(()));
