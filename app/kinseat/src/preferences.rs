@@ -9,6 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[serde(default)]
 pub struct Preferences {
     pub reduced_motion: bool,
+    /// Thème sombre, choisi dans la barre du haut.
+    pub dark: bool,
     pub default_profile: String,
     pub reserve_mb: u64,
     pub dismissed_logon_tasks: Vec<String>,
@@ -20,6 +22,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             reduced_motion: false,
+            dark: false,
             default_profile: "Balanced".into(),
             reserve_mb: 2048,
             dismissed_logon_tasks: Vec::new(),
@@ -113,6 +116,7 @@ mod tests {
         let value = Preferences {
             check_updates: false,
             reduced_motion: true,
+            dark: true,
             default_profile: "Quality".into(),
             reserve_mb: 4096,
             dismissed_logon_tasks: vec!["\\HWiNFO".into()],

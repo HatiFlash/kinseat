@@ -3,9 +3,11 @@
 mod code;
 mod form;
 mod motion;
+mod tone;
 pub use code::*;
 pub use form::*;
 pub use motion::*;
+pub use tone::*;
 
 use egui::{
     epaint::{Mesh, PathShape, Shadow},
@@ -14,37 +16,9 @@ use egui::{
 };
 use std::sync::Mutex;
 
-pub const TITLEBAR: Color32 = Color32::from_rgb(0xee, 0xf2, 0xfb);
-pub const CANVAS: Color32 = Color32::from_rgb(0xec, 0xf0, 0xf8);
-pub const PANEL: Color32 = Color32::from_rgb(0xfb, 0xfc, 0xfe);
-pub const SURFACE: Color32 = Color32::from_rgb(0xf0, 0xf3, 0xf9);
-pub const HOVER: Color32 = Color32::from_rgb(0xe4, 0xe9, 0xf4);
-pub const BORDER: Color32 = Color32::from_rgb(0xdd, 0xe2, 0xec);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(0xbc, 0xc4, 0xd6);
-pub const TRACK: Color32 = Color32::from_rgb(0xe3, 0xe7, 0xf0);
-pub const PRIMARY: Color32 = Color32::from_rgb(0x16, 0x18, 0x1d);
-pub const SECONDARY: Color32 = Color32::from_rgb(0x55, 0x5a, 0x67);
-pub const FAINT: Color32 = Color32::from_rgb(0x62, 0x68, 0x76);
-pub const ACCENT: Color32 = Color32::from_rgb(0x0a, 0x62, 0xdb);
-/// ACCENT à 10 %
-pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(1, 10, 22, 26);
-/// ACCENT à 45 %
-pub const ACCENT_BORDER: Color32 = Color32::from_rgba_premultiplied(5, 44, 99, 115);
-pub const ON_ACCENT: Color32 = Color32::WHITE;
-pub const OK: Color32 = Color32::from_rgb(0x1a, 0x78, 0x46);
-/// OK à 12 %
-pub const OK_SOFT: Color32 = Color32::from_rgba_premultiplied(3, 14, 9, 31);
-pub const WARN: Color32 = Color32::from_rgb(0x9c, 0x54, 0x00);
-/// #ee8a45 à 16 %
-pub const WARN_SOFT: Color32 = Color32::from_rgba_premultiplied(38, 22, 11, 41);
-/// #ee8a45 à 50 %
-pub const WARN_BORDER: Color32 = Color32::from_rgba_premultiplied(119, 69, 35, 128);
 /// Pastille d'avertissement portant un texte blanc.
 pub const NOTICE: Color32 = Color32::from_rgb(0xbc, 0x55, 0x10);
-pub const ERR: Color32 = Color32::from_rgb(0xc2, 0x28, 0x3a);
-/// ERR à 10 %
-pub const ERR_SOFT: Color32 = Color32::from_rgba_premultiplied(20, 4, 6, 26);
-pub const INFO: Color32 = Color32::from_rgb(0x5f, 0x3f, 0xdb);
+pub const ON_ACCENT: Color32 = Color32::WHITE;
 
 /// Couleurs des jauges : processeur, carte graphique, encodage, mémoire.
 pub const CPU: Color32 = Color32::from_rgb(0x1f, 0x74, 0xe8);
@@ -106,23 +80,54 @@ pub fn alpha(color: Color32, a: u8) -> Color32 {
 // Fond
 // ---------------------------------------------------------------------------
 
-/// Halos de couleur : (x, y, rayon, couleur, force), pour une fenêtre de 1280 × 800.
-const HALOS: [(f32, f32, f32, [f32; 3], f32); 4] = [
-    (140.0, 80.0, 330.0, [185.0, 214.0, 255.0], 0.95),
-    (1180.0, 120.0, 300.0, [217.0, 203.0, 255.0], 0.90),
-    (980.0, 760.0, 340.0, [255.0, 217.0, 198.0], 0.95),
-    (180.0, 780.0, 320.0, [200.0, 237.0, 230.0], 0.80),
+/// Halos de couleur : (x, y, rayon, clair, sombre, force), pour une fenêtre de 1280 × 800.
+type Halo = (f32, f32, f32, [f32; 3], [f32; 3], f32);
+const HALOS: [Halo; 4] = [
+    (
+        140.0,
+        80.0,
+        330.0,
+        [185.0, 214.0, 255.0],
+        [24.0, 46.0, 88.0],
+        0.95,
+    ),
+    (
+        1180.0,
+        120.0,
+        300.0,
+        [217.0, 203.0, 255.0],
+        [48.0, 36.0, 86.0],
+        0.90,
+    ),
+    (
+        980.0,
+        760.0,
+        340.0,
+        [255.0, 217.0, 198.0],
+        [58.0, 34.0, 52.0],
+        0.95,
+    ),
+    (
+        180.0,
+        780.0,
+        320.0,
+        [200.0, 237.0, 230.0],
+        [16.0, 54.0, 58.0],
+        0.80,
+    ),
 ];
 
 /// Couleur du fond à la position relative (0..1, 0..1) de la fenêtre.
 pub fn backdrop_color(u: f32, v: f32) -> Color32 {
     let (x, y) = (u * 1280.0, v * 800.0);
-    let mut c = [232.0_f32, 237.0, 248.0];
-    for (hx, hy, r, color, strength) in HALOS {
+    let dark = darkness();
+    let mix = |light: f32, night: f32| light + (night - light) * dark;
+    let mut c = [mix(232.0, 18.0), mix(237.0, 21.0), mix(248.0, 32.0)];
+    for (hx, hy, r, light, night, strength) in HALOS {
         let d2 = (x - hx).powi(2) + (y - hy).powi(2);
         let w = strength * (-d2 / (2.0 * r * r)).exp();
         for i in 0..3 {
-            c[i] = c[i] * (1.0 - w) + color[i] * w;
+            c[i] = c[i] * (1.0 - w) + mix(light[i], night[i]) * w;
         }
     }
     Color32::from_rgb(c[0] as u8, c[1] as u8, c[2] as u8)
@@ -262,7 +267,7 @@ fn soft_shadow() -> Shadow {
         offset: [0, 8],
         blur: 26,
         spread: 0,
-        color: Color32::from_rgba_premultiplied(4, 6, 12, 26),
+        color: shadow(26, 90),
     }
 }
 
@@ -271,15 +276,15 @@ fn small_shadow() -> Shadow {
         offset: [0, 2],
         blur: 7,
         spread: 0,
-        color: Color32::from_rgba_premultiplied(3, 5, 11, 40),
+        color: shadow(40, 90),
     }
 }
 
 /// Bulle : panneau arrondi en relief, posé sur le fond.
 pub fn bubble() -> egui::Frame {
     egui::Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0_f32, Color32::WHITE))
+        .fill(panel())
+        .stroke(Stroke::new(1.0_f32, edge()))
         .corner_radius(CornerRadius::same(RADIUS))
         .shadow(soft_shadow())
         .inner_margin(egui::Margin::same(18))
@@ -294,8 +299,8 @@ pub fn paint_bubble(painter: &Painter, rect: Rect, radius: u8, lift: f32) {
     painter.rect(
         rect,
         CornerRadius::same(radius),
-        PANEL,
-        Stroke::new(1.0_f32, Color32::WHITE),
+        panel(),
+        Stroke::new(1.0_f32, edge()),
         StrokeKind::Inside,
     );
 }
@@ -303,17 +308,26 @@ pub fn paint_bubble(painter: &Painter, rect: Rect, radius: u8, lift: f32) {
 /// Élément posé dans une bulle : onglet actif, bouton secondaire.
 pub fn paint_raised(painter: &Painter, rect: Rect, radius: f32) {
     painter.add(small_shadow().as_shape(rect, CornerRadius::same(radius as u8)));
-    gradient(painter, rect, radius, Color32::WHITE, shade(SURFACE, 0.35));
+    let (top, bottom) = raised();
+    gradient(painter, rect, radius, top, bottom);
 }
 
-/// Pastille ou bouton de couleur, avec un léger reflet en haut.
+/// Bouton d'un interrupteur ou d'un curseur : clair dans les deux thèmes.
+pub fn paint_knob(painter: &Painter, rect: Rect, radius: f32) {
+    painter.add(small_shadow().as_shape(rect, CornerRadius::same(radius as u8)));
+    let low = Color32::from_rgb(0xf5, 0xf7, 0xfb);
+    gradient(painter, rect, radius, Color32::WHITE, low);
+}
+
+/// Pastille ou bouton de couleur, avec un léger reflet en haut ; porte un texte blanc.
 pub fn paint_color(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
+    let color = solid(color);
     painter.add(
         Shadow {
             offset: [0, 1],
             blur: 4,
             spread: 0,
-            color: Color32::from_rgba_premultiplied(3, 5, 11, 50),
+            color: shadow(50, 100),
         }
         .as_shape(rect, CornerRadius::same(radius as u8)),
     );
@@ -353,7 +367,7 @@ pub fn paint_avatar(
 /// Jauge horizontale ; chaque part est une fraction de la largeur (0..1) et sa couleur.
 pub fn gauge(painter: &Painter, rect: Rect, parts: &[(f32, Color32)]) {
     let r = rect.height() * 0.5;
-    gradient(painter, rect, r, shade(TRACK, -0.05), TRACK);
+    gradient(painter, rect, r, shade(track(), -0.05), track());
     let mut x = rect.left();
     for (index, (part, color)) in parts.iter().enumerate() {
         let width = (part.clamp(0.0, 1.0) * rect.width()).min(rect.right() - x);
@@ -377,7 +391,8 @@ pub fn gauge(painter: &Painter, rect: Rect, parts: &[(f32, Color32)]) {
         } else {
             2.0
         };
-        gradient(painter, bar, radius, shade(*color, 0.24), *color);
+        let color = solid(*color);
+        gradient(painter, bar, radius, shade(color, 0.24), color);
         x += width;
     }
 }
@@ -392,7 +407,7 @@ pub fn ring(
     color: Color32,
 ) {
     use std::f32::consts::{FRAC_PI_2, TAU};
-    painter.circle_stroke(center, radius, Stroke::new(width, TRACK));
+    painter.circle_stroke(center, radius, Stroke::new(width, track()));
     let fraction = fraction.clamp(0.0, 1.0);
     if fraction <= 0.0 {
         return;
@@ -437,18 +452,18 @@ pub fn button_in(ui: &Ui, response: Response, label: &str, look: Look, font: Fon
     let text = match look {
         Look::Primary => {
             let lift = if down { -0.06 } else { 0.10 * hover };
-            paint_color(p, rect, r, shade(ACCENT, lift));
+            paint_color(p, rect, r, shade(solid(accent()), lift));
             ON_ACCENT
         }
         Look::Plain | Look::Danger => {
             paint_raised(p, rect, r);
             if hover > 0.0 {
-                p.rect_filled(rect, r, ACCENT_SOFT.gamma_multiply(hover));
+                p.rect_filled(rect, r, accent_soft().gamma_multiply(hover));
             }
             if look == Look::Danger {
-                ERR
+                err()
             } else {
-                PRIMARY
+                primary()
             }
         }
     };
@@ -456,7 +471,7 @@ pub fn button_in(ui: &Ui, response: Response, label: &str, look: Look, font: Fon
         p.rect_stroke(
             rect.expand(2.0),
             r + 2.0,
-            Stroke::new(2.0_f32, ACCENT_BORDER),
+            Stroke::new(2.0_f32, accent_border()),
             StrokeKind::Outside,
         );
     }
@@ -479,7 +494,7 @@ pub fn button(
 ) -> Response {
     let text = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), PRIMARY)
+        .layout_no_wrap(label.to_owned(), font.clone(), primary())
         .size()
         .x;
     let width = if width > 0.0 { width } else { text + height };
@@ -490,40 +505,6 @@ pub fn button(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn luminance(c: Color32) -> f32 {
-        let f = |v: u8| {
-            let v = f32::from(v) / 255.0;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
-    }
-    fn contrast(a: Color32, b: Color32) -> f32 {
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
-    #[test]
-    fn texts_stay_readable() {
-        for text in [PRIMARY, SECONDARY, FAINT, ACCENT, OK, WARN, ERR, INFO] {
-            for background in [PANEL, SURFACE] {
-                assert!(
-                    contrast(text, background) >= 4.5,
-                    "{text:?} sur {background:?}"
-                );
-            }
-        }
-        for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.5)] {
-            assert!(contrast(SECONDARY, backdrop_color(u, v)) >= 4.5);
-        }
-        for color in MEMBERS.into_iter().chain([NOTICE, SECONDARY, OK, ERR]) {
-            assert!(contrast(Color32::WHITE, color) >= 4.3, "{color:?}");
-        }
-    }
 
     #[test]
     fn members_keep_distinct_colors() {

@@ -43,11 +43,11 @@ impl TimedNotice {
         if matches!(self.notice.phase, NoticePhase::Failed)
             || (self.active() && self.remaining() < 60)
         {
-            crate::theme::ERR
+            crate::theme::err()
         } else if self.active() {
-            crate::theme::ACCENT
+            crate::theme::accent()
         } else {
-            crate::theme::FAINT
+            crate::theme::faint()
         }
     }
 }
@@ -205,7 +205,7 @@ mod tests {
         assert_eq!(clock(252), "04:12");
         assert_eq!(clock(60), "01:00");
         let n: Notice = serde_json::from_value(serde_json::json!({"id":"a","seatId":"1","accountName":"Camille","message":"test","minutes":5,"createdAtUtc":"x","deadlineUtc":"x","remainingSeconds":59,"phase":"Displayed"})).unwrap();
-        assert_eq!(TimedNotice::new(n).color(), crate::theme::ERR);
+        assert_eq!(TimedNotice::new(n).color(), crate::theme::err());
     }
     #[test]
     fn validation_and_translations() {

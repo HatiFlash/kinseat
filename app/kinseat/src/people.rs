@@ -54,13 +54,13 @@ pub fn members(
         }
     });
     if let Some(error) = error {
-        t::note(ui, error, t::ERR);
+        t::note(ui, error, t::err());
         ui.add_space(10.0);
     }
     let Some(accounts) = accounts else {
         ui.horizontal(|ui| {
-            t::loader(ui, 22.0, t::ACCENT);
-            t::note(ui, "Lecture des membres", t::SECONDARY);
+            t::loader(ui, 22.0, t::accent());
+            t::note(ui, "Lecture des membres", t::secondary());
         });
         return intent;
     };
@@ -117,18 +117,18 @@ fn member_card(
     let tint = if seat.is_some() {
         Color32::WHITE
     } else {
-        Color32::from_rgb(0xb4, 0xba, 0xc6)
+        t::idle()
     };
     t::cover(ui, banner, &landscape, 14, tint);
     if seat.is_none() {
         ui.painter()
-            .rect_filled(banner, CornerRadius::same(14), t::alpha(t::SURFACE, 96));
+            .rect_filled(banner, CornerRadius::same(14), t::alpha(t::surface(), 96));
     }
 
     let middle = rect.center().x;
     let p = ui.painter();
     let face = pos2(middle, banner.bottom());
-    p.circle_filled(face, 35.0, t::PANEL);
+    p.circle_filled(face, 35.0, t::panel());
     t::avatar(p, face, 31.0, name, t::AvatarState::Idle);
 
     let room = width - 40.0;
@@ -140,21 +140,21 @@ fn member_card(
         p.galley(at, galley, color);
     };
     let base = banner.bottom();
-    centered(base + 54.0, name, t::title_font(18.0), t::PRIMARY);
+    centered(base + 54.0, name, t::title_font(18.0), t::primary());
     let (state, color) = match seat {
         Some(seat) if seat.status == "Streaming" => (
             format!("Joue, {}", crate::overview::seat_activity(seat)),
-            t::OK,
+            t::ok(),
         ),
-        Some(seat) => (crate::overview::seat_activity(seat), t::SECONDARY),
-        None => ("Pas encore de place".to_owned(), t::SECONDARY),
+        Some(seat) => (crate::overview::seat_activity(seat), t::secondary()),
+        None => ("Pas encore de place".to_owned(), t::secondary()),
     };
     centered(base + 78.0, &state, FontId::proportional(14.0), color);
     centered(
         base + 99.0,
         &device_line(seat, devices),
         FontId::proportional(13.5),
-        t::FAINT,
+        t::faint(),
     );
 
     // Deux boutons en bas ; un compte étranger à Kinseat n'a pas d'écran de jeux.
@@ -206,7 +206,7 @@ fn member_card(
     t::paint_raised(ui.painter(), dots, 16.0);
     for x in [-6.0, 0.0, 6.0] {
         ui.painter()
-            .circle_filled(dots.center() + vec2(x, 0.0), 1.9, t::SECONDARY);
+            .circle_filled(dots.center() + vec2(x, 0.0), 1.9, t::secondary());
     }
     t::press_end(ui, start, &more);
     let more = more.on_hover_cursor(CursorIcon::PointingHand);
@@ -220,7 +220,7 @@ fn member_card(
             }
             if account.deletable {
                 if ui
-                    .button(t::text("Supprimer ce membre…", 14.0, t::ERR))
+                    .button(t::text("Supprimer ce membre…", 14.0, t::err()))
                     .clicked()
                 {
                     intent = Some(MemberIntent::Delete(name.to_owned()));
@@ -230,7 +230,7 @@ fn member_card(
                 t::note(
                     ui,
                     views::member_not_deletable(account.not_deletable_reason.as_deref()),
-                    t::SECONDARY,
+                    t::secondary(),
                 );
             }
         });
@@ -250,19 +250,19 @@ fn add_card(ui: &mut egui::Ui, width: f32) -> bool {
     p.rect_filled(
         rect.shrink(10.0),
         CornerRadius::same(14),
-        t::SURFACE.lerp_to_gamma(t::HOVER, hover),
+        t::surface().lerp_to_gamma(t::hover_fill(), hover),
     );
     if response.has_focus() {
         p.rect_stroke(
             rect,
             CornerRadius::same(t::RADIUS),
-            Stroke::new(2.5_f32, t::ACCENT),
+            Stroke::new(2.5_f32, t::accent()),
             egui::StrokeKind::Outside,
         );
     }
     let c = rect.center() - vec2(0.0, 38.0);
     t::paint_raised(p, Rect::from_center_size(c, vec2(56.0, 56.0)), 28.0);
-    let stroke = Stroke::new(2.2_f32, t::ACCENT);
+    let stroke = Stroke::new(2.2_f32, t::accent());
     p.line_segment([c - vec2(9.0, 0.0), c + vec2(9.0, 0.0)], stroke);
     p.line_segment([c - vec2(0.0, 9.0), c + vec2(0.0, 9.0)], stroke);
     p.text(
@@ -270,17 +270,17 @@ fn add_card(ui: &mut egui::Ui, width: f32) -> bool {
         Align2::CENTER_CENTER,
         "Ajouter un membre",
         t::title_font(17.0),
-        t::PRIMARY,
+        t::primary(),
     );
     let hint = p.layout(
         "Il aura son propre compte Windows : ses fichiers et ses sauvegardes à lui.".into(),
         FontId::proportional(13.5),
-        t::SECONDARY,
+        t::secondary(),
         width - 70.0,
     );
     let mut job = (*hint.job).clone();
     job.halign = egui::Align::Center;
-    p.galley(c + vec2(0.0, 74.0), p.layout_job(job), t::SECONDARY);
+    p.galley(c + vec2(0.0, 74.0), p.layout_job(job), t::secondary());
     t::press_end(ui, start, &response);
     response.clicked()
 }
@@ -295,7 +295,7 @@ pub fn devices(
     let mut intent = None;
     header(ui, "Appareils", |_| {});
     if let Some(error) = error {
-        t::note(ui, error, t::ERR);
+        t::note(ui, error, t::err());
         ui.add_space(10.0);
     }
     if seats.is_empty() {
@@ -377,14 +377,14 @@ fn how_to_add(ui: &mut egui::Ui) {
                         Align2::CENTER_CENTER,
                         index + 1,
                         t::title_font(16.0),
-                        t::ACCENT,
+                        t::accent(),
                     );
                     ui.vertical(|ui| {
                         ui.set_width(width - 46.0);
                         ui.spacing_mut().item_spacing.y = 4.0;
                         ui.add_space(4.0);
                         ui.label(t::title(title, 15.0));
-                        t::note(ui, text, t::SECONDARY);
+                        t::note(ui, text, t::secondary());
                     });
                 },
             );
@@ -402,7 +402,7 @@ fn how_to_add(ui: &mut egui::Ui) {
         t::note(
             ui,
             "Ce PC n'apparaît pas dans le Client ? « Associer avec un code » fait la même chose à la main.",
-            t::FAINT,
+            t::faint(),
         );
     });
 }
@@ -432,7 +432,7 @@ fn device_card(
             pos2(row.left() + 54.0, row.center().y - 11.0),
             &seat.account_name,
             t::title_font(17.0),
-            t::PRIMARY,
+            t::primary(),
             row.width() - 64.0 - pill,
         );
         ui.add_space(4.0);
@@ -444,17 +444,17 @@ fn device_card(
                     }
                 }
             }
-            Some(_) => t::note(ui, "Aucun appareil associé.", t::SECONDARY),
+            Some(_) => t::note(ui, "Aucun appareil associé.", t::secondary()),
             None if running => {
                 ui.horizontal(|ui| {
-                    t::loader(ui, 18.0, t::ACCENT);
-                    t::note(ui, "Lecture des appareils", t::SECONDARY);
+                    t::loader(ui, 18.0, t::accent());
+                    t::note(ui, "Lecture des appareils", t::secondary());
                 });
             }
             None => t::note(
                 ui,
                 "La place est arrêtée. Ses appareils restent associés ; démarre-la pour les voir.",
-                t::SECONDARY,
+                t::secondary(),
             ),
         }
         if running {
@@ -481,19 +481,19 @@ fn device_card(
 fn device_row(ui: &mut egui::Ui, name: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(12), t::SURFACE);
+    p.rect_filled(rect, CornerRadius::same(12), t::surface());
     t::glyph(
         p,
         Rect::from_center_size(pos2(rect.left() + 25.0, rect.center().y), vec2(20.0, 20.0)),
         t::Glyph::Screen,
-        t::SECONDARY,
+        t::secondary(),
     );
     paint_truncated(
         p,
         pos2(rect.left() + 46.0, rect.center().y - 9.0),
         name,
         FontId::proportional(14.5),
-        t::PRIMARY,
+        t::primary(),
         rect.width() - 46.0 - 98.0,
     );
     let button =

@@ -68,15 +68,15 @@ impl Panel {
                 let (line, color) = match &state {
                     State::Idle => (
                         format!("Version installée : {}", env!("CARGO_PKG_VERSION")),
-                        theme::SECONDARY,
+                        theme::secondary(),
                     ),
-                    State::Checking => ("Recherche d'une mise à jour…".into(), theme::SECONDARY),
+                    State::Checking => ("Recherche d'une mise à jour…".into(), theme::secondary()),
                     State::UpToDate => (
                         format!(
                             "Kinseat est à jour (version {}).",
                             env!("CARGO_PKG_VERSION")
                         ),
-                        theme::OK,
+                        theme::ok(),
                     ),
                     State::Available(release) => (
                         format!(
@@ -84,17 +84,17 @@ impl Panel {
                             release.version,
                             env!("CARGO_PKG_VERSION")
                         ),
-                        theme::ACCENT,
+                        theme::accent(),
                     ),
                     State::Downloading { version, percent } => (
                         format!("Téléchargement de la version {version} : {percent} %"),
-                        theme::SECONDARY,
+                        theme::secondary(),
                     ),
                     State::Launched => (
                         "Installation lancée, Kinseat va se fermer…".into(),
-                        theme::SECONDARY,
+                        theme::secondary(),
                     ),
-                    State::Failed(error) => (error.clone(), theme::WARN),
+                    State::Failed(error) => (error.clone(), theme::warn()),
                 };
                 ui.label(theme::text(line, 14.0, color));
                 match &state {
@@ -106,7 +106,7 @@ impl Panel {
                             n => format!("Attention : {n} joueurs sont connectés, leurs parties seront coupées."),
                         },
                         13.0,
-                        if playing == 0 { theme::SECONDARY } else { theme::WARN },
+                        if playing == 0 { theme::secondary() } else { theme::warn() },
                     ));
                         ui.horizontal(|ui| {
                             let label = if playing == 0 {
@@ -143,11 +143,11 @@ impl Panel {
                             ui,
                             ui.id().with("telechargement"),
                             rect,
-                            &[(f32::from(*percent) / 100.0, theme::ACCENT)],
+                            &[(f32::from(*percent) / 100.0, theme::accent())],
                         );
                     }
                     State::Checking | State::Launched => {
-                        theme::loader(ui, 20.0, theme::ACCENT);
+                        theme::loader(ui, 20.0, theme::accent());
                     }
                     _ => {
                         if theme::small_button(ui, "Rechercher", theme::Look::Plain).clicked()
@@ -187,7 +187,7 @@ impl Panel {
                     self.starts_with_windows = autostart::enabled(AUTOSTART);
                 }
                 if let Some(error) = &self.error {
-                    theme::note(ui, error, theme::ERR);
+                    theme::note(ui, error, theme::err());
                 }
             },
         );

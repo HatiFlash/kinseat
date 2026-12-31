@@ -215,7 +215,11 @@ impl Client {
         }
         let (events_tx, events_rx) = std::sync::mpsc::channel();
         let (panel_tx, panel_rx) = std::sync::mpsc::channel();
-        let (settings, settings_warning) = Settings::load();
+        let (mut settings, settings_warning) = Settings::load();
+        if demo {
+            // Thème indiqué par KINSEAT_DEMO_THEME=sombre, jamais le choix enregistré.
+            settings.dark = std::env::var("KINSEAT_DEMO_THEME").as_deref() == Ok("sombre");
+        }
         let selected = if demo {
             None
         } else {
@@ -519,7 +523,7 @@ impl Client {
                     Align2::LEFT_CENTER,
                     "Kinseat",
                     t::title_font(16.0),
-                    t::PRIMARY,
+                    t::primary(),
                 );
 
                 if !locked {
@@ -553,8 +557,11 @@ impl Client {
                         .max_rect(right)
                         .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 );
+                if t::theme_button(&mut child, &mut self.settings.dark).changed() {
+                    self.persist();
+                }
                 if self.demo {
-                    pill_badge(&mut child, "Démonstration", t::PANEL, t::SECONDARY);
+                    pill_badge(&mut child, "Démonstration", t::panel(), t::secondary());
                 }
                 open_settings = self.updates.badge(&mut child);
             });
@@ -598,7 +605,7 @@ impl Client {
                 t::note(
                     ui,
                     "Son adresse IP ou son nom sur le réseau de la maison.",
-                    t::SECONDARY,
+                    t::secondary(),
                 );
                 let edit = t::input(ui, &mut self.address, "192.168.1.20", false, 80);
                 let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -635,6 +642,9 @@ impl Client {
 
     fn persist(&mut self) {
         self.unsaved_since = None;
+        if self.demo {
+            return;
+        }
         if let Err(e) = self.settings.save() {
             self.notice = Some(format!("Paramètres non enregistrés : {e}"));
         }
@@ -729,14 +739,14 @@ impl Client {
                 computer: "PC du salon",
                 game: GAMES[self.game],
                 state: if busy { "Occupé" } else { "Prête" },
-                state_color: if busy { t::NOTICE } else { t::OK },
+                state_color: if busy { t::NOTICE } else { t::ok() },
                 waiting: false,
                 quality: &quality,
                 latency_ms: None,
                 messages: &[if busy {
-                    (t::WARN, "Aucune place n'est libre sur ce PC.".to_owned())
+                    (t::warn(), "Aucune place n'est libre sur ce PC.".to_owned())
                 } else {
-                    (t::SECONDARY, suggestion)
+                    (t::secondary(), suggestion)
                 }],
                 action: (!busy).then(|| format!("Jouer à {}", GAMES[self.game])),
                 stop: false,
@@ -764,7 +774,7 @@ impl Client {
                 t::note(
                     ui,
                     "Démonstration : aucune image n'est reçue.",
-                    t::SECONDARY,
+                    t::secondary(),
                 );
             });
             ui.add_space(6.0);
@@ -830,6 +840,7 @@ impl eframe::App for Client {
     }
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         t::set_reduced(ctx, self.settings.reduced_motion);
+        t::set_dark(ctx, self.settings.dark);
         self.keyboard(ctx);
         if !self.demo {
             if self.frames < 2 {
@@ -889,7 +900,7 @@ impl eframe::App for Client {
                                     }
                                     if let Some(notice) = &self.notice {
                                         space(ui, 10.0);
-                                        text(ui, notice, 13.0, t::ACCENT);
+                                        text(ui, notice, 13.0, t::accent());
                                     }
                                 });
                             });

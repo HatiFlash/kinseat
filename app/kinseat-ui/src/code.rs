@@ -43,20 +43,20 @@ fn paint_cells(ui: &Ui, id: Id, rect: Rect, code: &str, look: Cells, active: boo
             pos2(left + index as f32 * step, rect.top()),
             vec2(step - GAP, CELL.y),
         );
-        p.rect_filled(cell, 13.0, PANEL);
+        p.rect_filled(cell, 13.0, panel());
         let (width, color) = if look.error {
-            (2.0_f32, ERR)
+            (2.0_f32, err())
         } else if active && index == filled {
-            (2.0_f32, ACCENT)
+            (2.0_f32, accent())
         } else {
-            (1.0_f32, BORDER_STRONG)
+            (1.0_f32, border_strong())
         };
         p.rect_stroke(cell, 13.0, Stroke::new(width, color), StrokeKind::Inside);
         let digit = code.chars().nth(index);
         let shown = fade(ui.ctx(), id.with(index), digit.is_some());
         match digit {
             Some(_) if look.secret => {
-                p.circle_filled(cell.center(), 4.0 + 2.5 * shown, PRIMARY);
+                p.circle_filled(cell.center(), 4.0 + 2.5 * shown, primary());
             }
             Some(digit) => {
                 p.text(
@@ -64,7 +64,7 @@ fn paint_cells(ui: &Ui, id: Id, rect: Rect, code: &str, look: Cells, active: boo
                     egui::Align2::CENTER_CENTER,
                     digit,
                     bold(ui, 24.0),
-                    PRIMARY,
+                    primary(),
                 );
             }
             None => {}
@@ -157,14 +157,14 @@ fn paint_key(ui: &Ui, rect: Rect, key: PadKey, name: &str, ready: bool, response
     let enter = key == PadKey::Enter;
     let lit = fade(ui.ctx(), response.id.with("pret"), enter && ready);
     paint_raised(p, rect, radius);
-    p.circle_filled(c, radius, ACCENT_SOFT.gamma_multiply(hover));
+    p.circle_filled(c, radius, accent_soft().gamma_multiply(hover));
     if lit > 0.0 {
-        p.circle_filled(c, radius, ACCENT.gamma_multiply(lit));
+        p.circle_filled(c, radius, solid(accent()).gamma_multiply(lit));
     }
     if response.has_focus() {
-        p.circle_stroke(c, radius + 2.0, Stroke::new(2.0_f32, ACCENT));
+        p.circle_stroke(c, radius + 2.0, Stroke::new(2.0_f32, accent()));
     }
-    let line = Stroke::new(2.2_f32, SECONDARY.lerp_to_gamma(ON_ACCENT, lit));
+    let line = Stroke::new(2.2_f32, secondary().lerp_to_gamma(ON_ACCENT, lit));
     match key {
         PadKey::Digit(_) => {
             p.text(
@@ -172,7 +172,7 @@ fn paint_key(ui: &Ui, rect: Rect, key: PadKey, name: &str, ready: bool, response
                 egui::Align2::CENTER_CENTER,
                 name,
                 bold(ui, rect.width() * 0.40),
-                PRIMARY,
+                primary(),
             );
         }
         PadKey::Back => {

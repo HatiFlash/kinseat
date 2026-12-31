@@ -262,7 +262,7 @@ impl Client {
                                                 && notice == MOONLIGHT_MISSING)
                                         {
                                             space(ui, 10.0);
-                                            text(ui, notice, 13.0, t::ACCENT);
+                                            text(ui, notice, 13.0, t::accent());
                                         }
                                     }
                                 });
@@ -535,26 +535,26 @@ impl Client {
         let mut messages: Vec<(egui::Color32, String)> = Vec::new();
         if let Some(advice) = advice {
             let color = if waking || powering {
-                t::SECONDARY
+                t::secondary()
             } else {
-                t::WARN
+                t::warn()
             };
             messages.push((color, advice.to_owned()));
         }
         if let Some(error) = wake_error.or(power_error) {
-            messages.push((t::ERR, error));
+            messages.push((t::err(), error));
         }
         if let Some(version) = version {
-            messages.push((t::WARN, version));
+            messages.push((t::warn(), version));
         }
         if game.is_empty() {
             messages.push((
-                t::SECONDARY,
+                t::secondary(),
                 "Aucun jeu configuré : choisis-en un dans Paramètres.".to_owned(),
             ));
         }
         if let Some(notice) = self.notice.clone() {
-            messages.push((t::ACCENT, notice));
+            messages.push((t::accent(), notice));
         }
         let running = self.playing || self.launching;
         let action = if running {
@@ -589,9 +589,9 @@ impl Client {
             status
         };
         let state_color = match self.link.state {
-            State::Ready { .. } => t::OK,
-            State::Checking => t::SECONDARY,
-            _ if waking || powering => t::SECONDARY,
+            State::Ready { .. } => t::ok(),
+            State::Checking => t::secondary(),
+            _ if waking || powering => t::secondary(),
             _ => t::NOTICE,
         };
         let choice = crate::home::show(

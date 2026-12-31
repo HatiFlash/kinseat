@@ -264,32 +264,32 @@ impl Panel {
                 let state = self.state;
                 let broken = state == Some(State::Active) && service_active == Some(false);
                 let (label, color) = match state {
-                    None => ("Vérification…", theme::SECONDARY),
+                    None => ("Vérification…", theme::secondary()),
                     Some(State::Inactive) => (
                         "Inactive : une seule session Windows à la fois",
-                        theme::WARN,
+                        theme::warn(),
                     ),
                     Some(State::Active) if broken => (
                         "Installée mais inopérante (mise à jour de Windows ?)",
-                        theme::WARN,
+                        theme::warn(),
                     ),
                     Some(State::Active) => (
                         "Active : plusieurs places peuvent jouer en même temps",
-                        theme::OK,
+                        theme::ok(),
                     ),
                     Some(State::External) => {
-                        ("Active (composant installé hors Kinseat)", theme::OK)
+                        ("Active (composant installé hors Kinseat)", theme::ok())
                     }
                 };
                 ui.label(theme::text(label, 14.0, color));
                 theme::note(
                     ui,
                     "Option expérimentale, avec RDP Wrapper.",
-                    theme::SECONDARY,
+                    theme::secondary(),
                 );
                 if let Some(run) = &self.running {
                     ui.horizontal(|ui| {
-                        theme::loader(ui, 20.0, theme::ACCENT);
+                        theme::loader(ui, 20.0, theme::accent());
                         let current = run
                             .rows
                             .last()
@@ -302,7 +302,7 @@ impl Panel {
                                 format!("Désactivation · {current}")
                             },
                             14.0,
-                            theme::SECONDARY,
+                            theme::secondary(),
                         ));
                     });
                     return;
@@ -315,7 +315,7 @@ impl Panel {
                         "Retirer RDP Wrapper ? Les places ouvertes seront déconnectées et une seule session Windows sera de nouveau possible."
                     },
                     14.0,
-                    theme::PRIMARY,
+                    theme::primary(),
                 ));
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
@@ -354,7 +354,7 @@ impl Panel {
                         ui.label(theme::text(
                             "Kinseat ne modifie pas un composant qu'il n'a pas installé.",
                             13.0,
-                            theme::SECONDARY,
+                            theme::secondary(),
                         ));
                     }
                 }
@@ -363,7 +363,7 @@ impl Panel {
                     ui.label(theme::text(
                         message,
                         14.0,
-                        if *ok { theme::OK } else { theme::ERR },
+                        if *ok { theme::ok() } else { theme::err() },
                     ));
                 }
             },

@@ -42,7 +42,7 @@ fn portrait(ui: &egui::Ui, center: egui::Pos2, radius: f32, name: &str) {
     let p = ui.painter();
     let ring = (radius * 0.07).max(3.0);
     p.circle_filled(center, radius, t::member_color(name));
-    p.circle_filled(center, radius - ring, Color32::WHITE);
+    p.circle_filled(center, radius - ring, t::panel());
     let inner = radius - ring * 2.0;
     let picture = t::landscape(ui.ctx(), name);
     let rect = Rect::from_center_size(center, egui::Vec2::splat(inner * 2.0));
@@ -103,7 +103,7 @@ pub fn code(
             ui.add_space(4.0);
         }
         centered_title(ui, stage_.title, 25.0);
-        centered(ui, stage_.hint, 14.5, t::SECONDARY);
+        centered(ui, stage_.hint, 14.5, t::secondary());
         ui.add_space(10.0);
         if let Some(limit) = limit {
             let edit = t::code_field(ui, value, limit, stage_.cells);
@@ -122,14 +122,14 @@ pub fn code(
                 Align2::CENTER_CENTER,
                 message,
                 FontId::proportional(14.0),
-                t::ERR,
+                t::err(),
             );
         }
         out.key = t::keypad(ui, key, value.len() >= stage_.least);
         if let Some(footer) = stage_.footer {
             ui.add_space(8.0);
             ui.vertical_centered(|ui| {
-                out.footer = ui.link(t::text(footer, 14.0, t::ACCENT)).clicked();
+                out.footer = ui.link(t::text(footer, 14.0, t::accent())).clicked();
             });
         }
     });
@@ -174,7 +174,7 @@ pub fn players(ui: &mut egui::Ui, names: &[&str], current: usize) -> Option<usiz
             Align2::CENTER_CENTER,
             *name,
             t::title_font(19.0),
-            t::SECONDARY.lerp_to_gamma(t::PRIMARY, grow),
+            t::secondary().lerp_to_gamma(t::primary(), grow),
         );
         t::press_end(ui, start, &response);
         if response
@@ -210,7 +210,7 @@ pub fn profile(ui: &mut egui::Ui, form: &mut crate::profile::Form) -> bool {
             ui,
             "Le PC hôte le verra quand tu demanderas l'accès.",
             14.0,
-            t::SECONDARY,
+            t::secondary(),
         );
         ui.add_space(6.0);
         let pseudo = t::field(
@@ -284,7 +284,7 @@ pub fn search(
     if let Some(warning) = warning {
         t::bubble().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            t::note(ui, warning, t::ERR);
+            t::note(ui, warning, t::err());
         });
         ui.add_space(GAP);
     }
@@ -384,7 +384,7 @@ fn list(ui: &mut egui::Ui, computers: &[Computer<'_>]) -> Option<SearchChoice> {
             let (row, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
             let tile = Rect::from_min_size(row.min + vec2(0.0, 2.0), vec2(52.0, 52.0));
-            t::paint_color(ui.painter(), tile, 15.0, t::ACCENT);
+            t::paint_color(ui.painter(), tile, 15.0, t::accent());
             t::glyph(
                 ui.painter(),
                 tile.shrink(14.0),
@@ -395,7 +395,7 @@ fn list(ui: &mut egui::Ui, computers: &[Computer<'_>]) -> Option<SearchChoice> {
             let label = "Demander l'accès";
             let width = ui
                 .painter()
-                .layout_no_wrap(label.to_owned(), font.clone(), t::PRIMARY)
+                .layout_no_wrap(label.to_owned(), font.clone(), t::primary())
                 .size()
                 .x
                 + 40.0;
@@ -409,11 +409,11 @@ fn list(ui: &mut egui::Ui, computers: &[Computer<'_>]) -> Option<SearchChoice> {
             }
             let room = row.width() - width - 84.0;
             for (text, font, color, y) in [
-                (computer.name, t::title_font(18.0), t::PRIMARY, 5.0),
+                (computer.name, t::title_font(18.0), t::primary(), 5.0),
                 (
                     computer.address,
                     FontId::proportional(14.0),
-                    t::SECONDARY,
+                    t::secondary(),
                     31.0,
                 ),
             ] {
@@ -453,18 +453,18 @@ fn list(ui: &mut egui::Ui, computers: &[Computer<'_>]) -> Option<SearchChoice> {
                 p,
                 Rect::from_center_size(pos2(row.left() + 11.0, row.center().y), vec2(20.0, 20.0)),
                 kind,
-                t::SECONDARY,
+                t::secondary(),
             );
             let galley = p.layout(
                 line.to_owned(),
                 FontId::proportional(14.5),
-                t::PRIMARY,
+                t::primary(),
                 row.width() - 36.0,
             );
             p.galley(
                 pos2(row.left() + 34.0, row.center().y - galley.size().y * 0.5),
                 galley,
-                t::PRIMARY,
+                t::primary(),
             );
         }
         ui.add_space(4.0);
@@ -511,7 +511,7 @@ pub fn waiting(ui: &mut egui::Ui, props: &Waiting<'_>) -> Option<WaitingChoice> 
     let mut choice = None;
     stage(ui, "attente", 500.0, |ui| {
         centered_title(ui, props.title, 25.0);
-        centered(ui, props.computer, 14.5, t::SECONDARY);
+        centered(ui, props.computer, 14.5, t::secondary());
         ui.add_space(20.0);
         for (index, step) in props.steps.iter().enumerate() {
             step_row(ui, index, step, index + 1 < props.steps.len());
@@ -540,9 +540,9 @@ fn step_row(ui: &mut egui::Ui, index: usize, step: &Step<'_>, linked: bool) {
     const SIZE: f32 = 34.0;
     let done = step.state == StepState::Done;
     let detail_color = if step.state == StepState::Error {
-        t::ERR
+        t::err()
     } else {
-        t::SECONDARY
+        t::secondary()
     };
     let detail = ui.painter().layout(
         step.detail.to_owned(),
@@ -562,12 +562,12 @@ fn step_row(ui: &mut egui::Ui, index: usize, step: &Step<'_>, linked: bool) {
         let p = ui.painter();
         p.line_segment(
             [pos2(x, top), pos2(x, bottom)],
-            Stroke::new(3.0_f32, t::TRACK),
+            Stroke::new(3.0_f32, t::track()),
         );
         if full > 0.0 {
             p.line_segment(
                 [pos2(x, top), pos2(x, top + (bottom - top) * full)],
-                Stroke::new(3.0_f32, t::OK),
+                Stroke::new(3.0_f32, t::ok()),
             );
         }
     }
@@ -575,7 +575,7 @@ fn step_row(ui: &mut egui::Ui, index: usize, step: &Step<'_>, linked: bool) {
     let white = Stroke::new(2.4_f32, Color32::WHITE);
     match step.state {
         StepState::Done => {
-            t::paint_color(ui.painter(), disc, SIZE * 0.5, t::OK);
+            t::paint_color(ui.painter(), disc, SIZE * 0.5, t::ok());
             ui.painter().line(
                 vec![
                     c + vec2(-6.0, 0.5),
@@ -587,20 +587,20 @@ fn step_row(ui: &mut egui::Ui, index: usize, step: &Step<'_>, linked: bool) {
         }
         StepState::Active => {
             t::paint_raised(ui.painter(), disc, SIZE * 0.5);
-            t::paint_loader(ui, Rect::from_center_size(c, vec2(13.0, 16.0)), t::ACCENT);
+            t::paint_loader(ui, Rect::from_center_size(c, vec2(13.0, 16.0)), t::accent());
         }
         StepState::Pending => {
-            ui.painter().circle_filled(c, SIZE * 0.5, t::TRACK);
+            ui.painter().circle_filled(c, SIZE * 0.5, t::track());
             ui.painter().text(
                 c,
                 Align2::CENTER_CENTER,
                 index + 1,
                 t::title_font(14.5),
-                t::SECONDARY,
+                t::secondary(),
             );
         }
         StepState::Error => {
-            t::paint_color(ui.painter(), disc, SIZE * 0.5, t::ERR);
+            t::paint_color(ui.painter(), disc, SIZE * 0.5, t::err());
             for (a, b) in [
                 (vec2(-5.0, -5.0), vec2(5.0, 5.0)),
                 (vec2(-5.0, 5.0), vec2(5.0, -5.0)),
@@ -611,9 +611,9 @@ fn step_row(ui: &mut egui::Ui, index: usize, step: &Step<'_>, linked: bool) {
     }
     let left = rect.left() + SIZE + 18.0;
     let title_color = if step.state == StepState::Pending {
-        t::SECONDARY
+        t::secondary()
     } else {
-        t::PRIMARY
+        t::primary()
     };
     ui.painter().text(
         pos2(left, rect.top() + 11.0),
@@ -632,13 +632,13 @@ pub fn code_frame<'a>(
     codes: impl IntoIterator<Item = (&'static str, &'a mut String)>,
 ) {
     egui::Frame::new()
-        .fill(t::CANVAS)
+        .fill(t::canvas())
         .corner_radius(CornerRadius::same(16))
         .inner_margin(16)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             for (label, value) in codes {
-                centered(ui, label, 13.5, t::SECONDARY);
+                centered(ui, label, 13.5, t::secondary());
                 let look = t::Cells {
                     count: value.len().clamp(4, 8),
                     secret: true,

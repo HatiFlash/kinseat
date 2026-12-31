@@ -57,35 +57,35 @@ impl Panel {
             let current = env!("CARGO_PKG_VERSION");
             let state = self.updater.state();
             let (line, color) = match &state {
-                State::Idle => (format!("Version installée : {current}"), t::SECONDARY),
-                State::Checking => ("Recherche d'une mise à jour…".into(), t::SECONDARY),
+                State::Idle => (format!("Version installée : {current}"), t::secondary()),
+                State::Checking => ("Recherche d'une mise à jour…".into(), t::secondary()),
                 State::UpToDate => (
                     format!("Kinseat Client est à jour (version {current})."),
-                    t::OK,
+                    t::ok(),
                 ),
                 State::Available(release) => (
                     format!(
                         "La version {} est disponible (tu as la {current}). Mets aussi à jour le PC hôte.",
                         release.version
                     ),
-                    t::ACCENT,
+                    t::accent(),
                 ),
                 State::Downloading { version, percent } => (
                     format!("Téléchargement de la version {version} : {percent} %"),
-                    t::SECONDARY,
+                    t::secondary(),
                 ),
                 State::Launched => (
                     "Installation lancée, le Client va se fermer…".into(),
-                    t::SECONDARY,
+                    t::secondary(),
                 ),
-                State::Failed(error) => (error.clone(), t::ERR),
+                State::Failed(error) => (error.clone(), t::err()),
             };
             t::note(ui, line, color);
             match &state {
                 State::Available(_) if streaming => t::note(
                     ui,
                     "Quitte d'abord la partie en cours pour installer la mise à jour.",
-                    t::SECONDARY,
+                    t::secondary(),
                 ),
                 State::Available(release) => {
                     ui.horizontal_wrapped(|ui| {
@@ -109,11 +109,11 @@ impl Panel {
                         ui,
                         ui.id().with("telechargement"),
                         rect,
-                        &[(f32::from(*percent) / 100.0, t::ACCENT)],
+                        &[(f32::from(*percent) / 100.0, t::accent())],
                     );
                 }
                 State::Checking | State::Launched => {
-                    t::loader(ui, 20.0, t::ACCENT);
+                    t::loader(ui, 20.0, t::accent());
                 }
                 _ => {
                     if t::small_button(ui, "Rechercher", t::Look::Plain).clicked() && !self.demo {
@@ -142,7 +142,7 @@ impl Panel {
                 self.starts_with_windows = autostart::enabled(AUTOSTART);
             }
             if let Some(error) = &self.error {
-                t::note(ui, error, t::ERR);
+                t::note(ui, error, t::err());
             }
         });
     }

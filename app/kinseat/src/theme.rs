@@ -1,8 +1,6 @@
 use std::hash::{Hash, Hasher};
 
-use egui::{
-    Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, RichText, Stroke, Style, Visuals,
-};
+use egui::{Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, RichText, Stroke, Style};
 
 pub use kinseat_ui::*;
 
@@ -32,7 +30,7 @@ pub fn title_font(size: f32) -> FontId {
 }
 
 pub fn title(value: impl Into<String>, size: f32) -> RichText {
-    text(value, size, PRIMARY).family(title_family())
+    text(value, size, primary()).family(title_family())
 }
 
 // ---------------------------------------------------------------------------
@@ -226,11 +224,8 @@ impl AnimatedModal {
             .show(ctx, |ui| {
                 let (_, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
                 let veil_a = (0.30 * backdrop_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
-                ui.painter().rect_filled(
-                    screen,
-                    CornerRadius::ZERO,
-                    Color32::from_rgba_unmultiplied(20, 28, 56, veil_a),
-                );
+                ui.painter()
+                    .rect_filled(screen, CornerRadius::ZERO, veil(veil_a));
                 resp
             })
             .inner;
@@ -341,14 +336,14 @@ pub fn emblem(painter: &egui::Painter, rect: Rect) {
         Pos2::new(x0, rect.bottom() - left_h),
         egui::vec2(pill_w, left_h),
     );
-    let left_color = Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 166);
+    let left_color = Color32::from_rgba_unmultiplied(accent().r(), accent().g(), accent().b(), 166);
     painter.rect_filled(left_rect, radius, left_color);
 
     let right_rect = Rect::from_min_size(
         Pos2::new(x0 + pill_w + gap, rect.top()),
         egui::vec2(pill_w, h),
     );
-    painter.rect_filled(right_rect, radius, ACCENT);
+    painter.rect_filled(right_rect, radius, accent());
 }
 
 #[allow(dead_code)]
@@ -387,7 +382,7 @@ pub fn avatar(painter: &egui::Painter, center: Pos2, radius: f32, name: &str, st
         title_family(),
     );
     if state == AvatarState::Notice {
-        painter.circle_stroke(center, radius + 2.0, Stroke::new(2.0_f32, WARN));
+        painter.circle_stroke(center, radius + 2.0, Stroke::new(2.0_f32, warn()));
     }
 }
 
@@ -592,51 +587,7 @@ pub fn frame() -> egui::Frame {
 }
 
 pub fn install(ctx: &egui::Context) {
-    // Kinseat garde son thème clair, quel que soit celui de Windows : sinon egui suit le
-    // thème système et change les fenêtres, boutons et champs.
-    ctx.set_theme(egui::ThemePreference::Light);
-    let mut visuals = Visuals::light();
-    visuals.panel_fill = CANVAS;
-    visuals.window_fill = PANEL;
-    visuals.extreme_bg_color = CANVAS;
-    visuals.faint_bg_color = SURFACE;
-    visuals.override_text_color = None;
-
-    visuals.widgets.noninteractive.bg_fill = PANEL;
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, PRIMARY);
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(12);
-
-    visuals.widgets.inactive.weak_bg_fill = SURFACE;
-    visuals.widgets.inactive.bg_fill = SURFACE;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_STRONG);
-    visuals.hyperlink_color = ACCENT;
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, PRIMARY);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(12);
-
-    visuals.widgets.hovered.weak_bg_fill = HOVER;
-    visuals.widgets.hovered.bg_fill = HOVER;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BORDER_STRONG);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, PRIMARY);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(12);
-
-    visuals.widgets.active.bg_fill = ACCENT;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, ON_ACCENT);
-    visuals.widgets.active.corner_radius = CornerRadius::same(12);
-
-    visuals.widgets.open.bg_fill = SURFACE;
-    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, ACCENT_BORDER);
-    visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, PRIMARY);
-    visuals.widgets.open.corner_radius = CornerRadius::same(12);
-
-    visuals.selection.bg_fill = ACCENT;
-    visuals.selection.stroke = Stroke::new(1.0_f32, ON_ACCENT);
-    visuals.window_stroke = Stroke::new(1.0_f32, BORDER_STRONG);
-    visuals.window_corner_radius = CornerRadius::same(16);
-    visuals.text_edit_bg_color = Some(SURFACE);
-    ctx.set_visuals_of(egui::Theme::Light, visuals);
-
+    apply(ctx);
     let mut style: Style = (*ctx.style_of(egui::Theme::Light)).clone();
     style.spacing.window_margin = egui::Margin::same(24);
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);

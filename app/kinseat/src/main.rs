@@ -130,7 +130,7 @@ enum JoinCreateStage {
 /// Cadre d'un code : son libellé et ses cases, centrés.
 fn code_frame(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
-        .fill(theme::CANVAS)
+        .fill(theme::canvas())
         .corner_radius(16)
         .inner_margin(16)
         .show(ui, |ui| {
@@ -166,7 +166,7 @@ fn member_credentials(
             code_frame(ui, |ui| {
                 for (label, value) in [("Son code", pw), ("Encore une fois", pw2)] {
                     ui.push_id(label, |ui| {
-                        theme::note(ui, label, theme::SECONDARY);
+                        theme::note(ui, label, theme::secondary());
                         dialog::code(ui, value, true);
                     });
                 }
@@ -174,7 +174,7 @@ fn member_credentials(
             theme::note(
                 ui,
                 "C'est aussi le mot de passe Windows du compte : il ouvre la session à la main sur ce PC.",
-                theme::SECONDARY,
+                theme::secondary(),
             );
         }
         CredentialMode::Password => {
@@ -184,7 +184,7 @@ fn member_credentials(
         CredentialMode::None => theme::note(
             ui,
             "Rien à retenir : Kinseat ouvre la session. Ce compte ne pourra pas s'ouvrir à la main sur l'écran de connexion de Windows.",
-            theme::SECONDARY,
+            theme::secondary(),
         ),
     }
 }
@@ -380,6 +380,7 @@ struct Kinseat {
     graphics_choice: kinseat_ipc::GraphicsChoice,
     default_profile: String,
     reduced_motion: bool,
+    dark: bool,
     reserve_mb: u64,
     gpu_reserve_pending: bool,
     lightening_report: Option<kinseat_ipc::LighteningReport>,
@@ -496,6 +497,12 @@ impl Kinseat {
             graphics_choice: kinseat_ipc::GraphicsChoice::preset(&prefs.default_profile),
             default_profile: prefs.default_profile,
             reduced_motion: prefs.reduced_motion,
+            // Démonstration : thème indiqué par KINSEAT_DEMO_THEME=sombre, jamais le choix enregistré.
+            dark: if demo {
+                std::env::var("KINSEAT_DEMO_THEME").as_deref() == Ok("sombre")
+            } else {
+                prefs.dark
+            },
             updates: updates::Panel::new(&cc.egui_ctx, prefs.check_updates, demo),
             reserve_mb: prefs.reserve_mb,
             gpu_reserve_pending: false,
@@ -1454,6 +1461,7 @@ impl Kinseat {
     fn ui_preferences(&self) -> preferences::Preferences {
         preferences::Preferences {
             reduced_motion: self.reduced_motion,
+            dark: self.dark,
             default_profile: self.default_profile.clone(),
             reserve_mb: self.reserve_mb,
             dismissed_logon_tasks: self.dismissed_logon_tasks.clone(),
@@ -1461,6 +1469,9 @@ impl Kinseat {
         }
     }
     fn save_ui_preferences(&self) {
+        if self.demo {
+            return;
+        }
         if let Err(error) = preferences::store(&self.ui_preferences()) {
             logging::record(
                 "WARN",
@@ -1470,26 +1481,26 @@ impl Kinseat {
     }
     fn service_status_indicator(&self) -> (egui::Color32, &'static str, &'static str) {
         if self.fault.is_some() {
-            (theme::ERR, "Service indisponible", "Streaming")
+            (theme::err(), "Service indisponible", "Streaming")
         } else if self.pending && self.health.is_none() {
-            (theme::WARN, "Connexion…", "Connecting")
+            (theme::warn(), "Connexion…", "Connecting")
         } else if self.demo {
-            (theme::OK, "Démonstration", "Streaming")
+            (theme::ok(), "Démonstration", "Streaming")
         } else if let Some(health) = &self.health {
             if health.health.status.eq_ignore_ascii_case("Error")
                 || health.health.status.eq_ignore_ascii_case("Critical")
             {
-                (theme::ERR, "Service en alerte", "Streaming")
+                (theme::err(), "Service en alerte", "Streaming")
             } else if !health.rdp_wrapper_active
                 || health.health.status.eq_ignore_ascii_case("Warning")
                 || !health.health.issues.is_empty()
             {
-                (theme::WARN, "Service actif · avertissement", "Streaming")
+                (theme::warn(), "Service actif · avertissement", "Streaming")
             } else {
-                (theme::OK, "Service en cours", "Streaming")
+                (theme::ok(), "Service en cours", "Streaming")
             }
         } else {
-            (theme::OK, "Service en cours", "Streaming")
+            (theme::ok(), "Service en cours", "Streaming")
         }
     }
     /// Barre du haut : nom, onglets dans une bulle, état du service.
@@ -1549,7 +1560,7 @@ impl Kinseat {
                         egui::Align2::LEFT_CENTER,
                         "Kinseat",
                         theme::title_font(19.0),
-                        theme::PRIMARY,
+                        theme::primary(),
                     );
                 }
 
@@ -1581,6 +1592,9 @@ impl Kinseat {
                         .max_rect(right)
                         .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 );
+                if theme::theme_button(&mut child, &mut self.dark).changed() {
+                    self.save_ui_preferences();
+                }
                 self.service_pill(&mut child, ctx, wide);
                 if self.updates.badge(&mut child) {
                     self.page = Page::Settings;
@@ -1599,7 +1613,7 @@ impl Kinseat {
         let galley = ui.painter().layout_no_wrap(
             short.to_owned(),
             egui::FontId::proportional(14.0),
-            theme::PRIMARY,
+            theme::primary(),
         );
         let show_text = wide && galley.size().x + 44.0 <= ui.available_width();
         let width = if show_text {
@@ -1620,7 +1634,7 @@ impl Kinseat {
             ui.painter().galley(
                 egui::pos2(center.x + 12.0, rect.center().y - galley.size().y * 0.5),
                 galley,
-                theme::PRIMARY,
+                theme::primary(),
             );
         }
         response.on_hover_text(format!(
@@ -1704,12 +1718,12 @@ impl Kinseat {
                     } else {
                         "Hors ligne"
                     },
-                    theme::WARN,
+                    theme::warn(),
                 );
                 ui.add_space(8.0);
                 ui.label(theme::title(title, 21.0));
                 ui.add_space(8.0);
-                ui.label(theme::text(explanation, 14.0, theme::SECONDARY));
+                ui.label(theme::text(explanation, 14.0, theme::secondary()));
                 ui.add_space(24.0);
                 let label = if fault.kind == errors::Kind::Permission {
                     "Autoriser Kinseat sur ce compte (une seule fois)"
@@ -1726,10 +1740,10 @@ impl Kinseat {
                 egui::CollapsingHeader::new(theme::text(
                     "Détails techniques",
                     12.0,
-                    theme::SECONDARY,
+                    theme::secondary(),
                 ))
                 .show(ui, |ui| {
-                    ui.label(theme::text(&fault.detail, 12.0, theme::SECONDARY));
+                    ui.label(theme::text(&fault.detail, 12.0, theme::secondary()));
                 });
             });
             if retry {
@@ -1747,7 +1761,7 @@ impl Kinseat {
             }
         }
         if let Some(error) = &self.screenshot_error {
-            ui.label(theme::text(error, 14.0, theme::ERR));
+            ui.label(theme::text(error, 14.0, theme::err()));
         }
     }
     fn preview_panel(&mut self, ctx: &egui::Context) {
@@ -1789,19 +1803,19 @@ impl Kinseat {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.label(theme::title(member, 17.0));
-                    let (label, color) = if self.demo { ("Image de démonstration".into(), theme::WARN) }
+                    let (label, color) = if self.demo { ("Image de démonstration".into(), theme::warn()) }
                         else if let Some(f) = &self.preview_frame {
                             if f.live && f.age_seconds.unwrap_or(0.0) <= 3.0 {
-                                ("En direct".into(), theme::OK)
+                                ("En direct".into(), theme::ok())
                             } else {
                                 let time = f.captured_at_utc.as_deref().map(views::local_time).and_then(|s| s.get(11..19).map(str::to_owned)).unwrap_or_else(|| "--:--:--".into());
-                                (format!("Image du {time} — pas de direct"), theme::WARN)
+                                (format!("Image du {time} — pas de direct"), theme::warn())
                             }
-                        } else { ("Démarrage de l'aperçu…".into(), theme::WARN) };
+                        } else { ("Démarrage de l'aperçu…".into(), theme::warn()) };
                     views::badge(ui, &label, color);
                 });
                 ui.add_space(12.0);
-                if let Some(error) = &self.preview_error { ui.label(theme::text(format!("Aperçu indisponible : {error}"), 14.0, theme::ERR)); }
+                if let Some(error) = &self.preview_error { ui.label(theme::text(format!("Aperçu indisponible : {error}"), 14.0, theme::err())); }
                 if let Some(texture) = &self.preview_texture {
                     let size = texture.size_vec2();
                     let room_h = (ui.ctx().screen_rect().height() - 250.0).max(140.0);
@@ -1809,7 +1823,7 @@ impl Kinseat {
                     ui.image((texture.id(), egui::vec2(width, width * size.y / size.x)));
                 } else if self.preview_error.is_none() { ui.label("Démarrage de l'aperçu…"); }
                 ui.add_space(12.0);
-                ui.label(theme::text(if self.show_indicator == Some(false) { "L’indicateur est masqué chez le joueur. Aucune image n’est enregistrée." } else { "Le joueur voit un badge “Aperçu en cours” pendant l’observation. Aucune image n’est enregistrée." }, 14.0, theme::SECONDARY));
+                ui.label(theme::text(if self.show_indicator == Some(false) { "L’indicateur est masqué chez le joueur. Aucune image n’est enregistrée." } else { "Le joueur voit un badge “Aperçu en cours” pendant l’observation. Aucune image n’est enregistrée." }, 14.0, theme::secondary()));
                 ui.add_space(12.0);
                 let (stopped, ending) = dialog::actions(
                     ui,
@@ -1847,7 +1861,7 @@ impl Kinseat {
             // Les actions passent à la ligne plutôt que de sortir de la fenêtre.
             ui.spacing_mut().interact_size.y = 38.0;
             ui.horizontal_wrapped(|ui| {
-                ui.label(theme::text(&message, 14.0, theme::PRIMARY));
+                ui.label(theme::text(&message, 14.0, theme::primary()));
                 ui.add_space(12.0);
                 if theme::small_button(ui, "Les limiter à ma session…", theme::Look::Primary)
                     .clicked()
@@ -1952,9 +1966,9 @@ impl Kinseat {
                     } else {
                         theme::caption(ui, "Pour qui ?");
                         if self.accounts.is_none() {
-                            theme::note(ui, "Lecture des comptes", theme::SECONDARY);
+                            theme::note(ui, "Lecture des comptes", theme::secondary());
                         } else if free.is_empty() {
-                            theme::note(ui, "Tous les membres ont déjà une place. Ajoute d'abord un membre.", theme::SECONDARY);
+                            theme::note(ui, "Tous les membres ont déjà une place. Ajoute d'abord un membre.", theme::secondary());
                             if theme::small_button(ui, "Ajouter un membre", theme::Look::Plain).clicked() {
                                 open_member = true;
                                 cancel = true;
@@ -1969,11 +1983,11 @@ impl Kinseat {
                     dialog::field(ui, "Nom affiché (facultatif)", &mut display, "Salon, Chambre de Léa…", false, 40);
                     graphics::selector(ui, "create-graphics", &mut self.graphics_choice);
                     graphics::gauge(ui, self.gpu_budget.as_ref(), &self.graphics_choice);
-                    if let Some(error) = &self.gpu_error { ui.label(theme::text(error, 13.0, theme::WARN)); }
-                    if let Some(error) = &self.members_error { ui.add_space(6.0); ui.label(theme::text(error, 13.0, theme::ERR)); }
+                    if let Some(error) = &self.gpu_error { ui.label(theme::text(error, 13.0, theme::warn())); }
+                    if let Some(error) = &self.members_error { ui.add_space(6.0); ui.label(theme::text(error, 13.0, theme::err())); }
                     if self.seat_pending {
                         ui.horizontal(|ui| {
-                            theme::loader(ui, 20.0, theme::ACCENT);
+                            theme::loader(ui, 20.0, theme::accent());
                             ui.label(match self.join_create_stage {
                                 Some(JoinCreateStage::Member) => "Création du membre…",
                                 Some(JoinCreateStage::Accept) => "Acceptation de la demande…",
@@ -2097,7 +2111,7 @@ impl Kinseat {
                         theme::note(
                             ui,
                             "Un compte Windows standard sera créé, sans droits d'administrateur.",
-                            theme::SECONDARY,
+                            theme::secondary(),
                         );
                         dialog::error(ui, this.members_error.as_deref());
                         let (cancelled, accepted) = dialog::actions(
@@ -2162,7 +2176,7 @@ impl Kinseat {
                 |this, ui, close_req| {
                     ui.spacing_mut().item_spacing.y = 10.0;
                     dialog::person_line(ui, &who, &who, "Sa session Windows sera fermée.");
-                    theme::note(ui, "Ce qui n'est pas sauvegardé sera perdu.", theme::ERR);
+                    theme::note(ui, "Ce qui n'est pas sauvegardé sera perdu.", theme::err());
                     theme::switch(
                         ui,
                         "Supprimer aussi son compte Windows et ses fichiers",
@@ -2170,7 +2184,7 @@ impl Kinseat {
                         &mut this.purge_account,
                     );
                     if this.seat_pending {
-                        theme::loader(ui, 20.0, theme::ACCENT);
+                        theme::loader(ui, 20.0, theme::accent());
                     }
                     let (cancelled, accepted) = dialog::actions(
                         ui,
@@ -2212,7 +2226,7 @@ impl Kinseat {
                                 failure.reason
                             ),
                             13.0,
-                            theme::ERR,
+                            theme::err(),
                         ));
                     }
                     if let Some(reason) = &report.account_kept {
@@ -2271,7 +2285,7 @@ impl Kinseat {
                     theme::note(
                         ui,
                         "Son compte Windows et tous ses fichiers seront supprimés définitivement.",
-                        theme::ERR,
+                        theme::err(),
                     );
                     theme::switch(
                         ui,
@@ -2280,7 +2294,7 @@ impl Kinseat {
                         &mut this.delete_member_checked,
                     );
                     if this.seat_pending {
-                        theme::loader(ui, 20.0, theme::ACCENT);
+                        theme::loader(ui, 20.0, theme::accent());
                     }
                     let ready =
                         views::member_delete_enabled(this.delete_member_checked, this.seat_pending);
@@ -2321,7 +2335,7 @@ impl Kinseat {
                                 failure.reason
                             ),
                             13.0,
-                            theme::ERR,
+                            theme::err(),
                         ));
                     }
                     if let Some(reason) = &report.account_kept {
@@ -2460,7 +2474,7 @@ impl Kinseat {
                     theme::note(
                         ui,
                         "Activé : le programme s'ouvre dans chaque place. Désactivé : seulement dans ta session.",
-                        theme::SECONDARY,
+                        theme::secondary(),
                     );
                     ui.add_space(6.0);
                     let mut change = None;
@@ -2482,7 +2496,7 @@ impl Kinseat {
                         });
                         all = tasks.iter().filter(|t| !t.restricted).count() > 1;
                     } else if this.logon_error.is_none() {
-                        theme::loader(ui, 22.0, theme::ACCENT);
+                        theme::loader(ui, 22.0, theme::accent());
                     }
                     if let Some(change) = change {
                         if !change.2 {
@@ -2492,7 +2506,7 @@ impl Kinseat {
                     }
                     dialog::error(ui, this.logon_error.as_deref());
                     for report in &this.logon_report {
-                        theme::note(ui, report, theme::SECONDARY);
+                        theme::note(ui, report, theme::secondary());
                     }
                     if all {
                         let (closed, limit) =
@@ -2526,7 +2540,7 @@ impl Kinseat {
                         } else {
                             "Ces programmes ne s'ouvriront plus que dans ta session. Tu pourras revenir en arrière."
                         },
-                        theme::SECONDARY,
+                        theme::secondary(),
                     );
                     for (path, name, restore) in &changes {
                         let key = format!("{path}{name}");
@@ -2580,14 +2594,14 @@ impl Kinseat {
             let mut submit = false;
             let state = self.show_dialog(ctx, "pair-manual", "Associer un appareil", 420.0, |this, ui, close_req| {
                     ui.spacing_mut().item_spacing.y = 10.0;
-                    theme::note(ui, "Sur l'appareil, ouvre Kinseat Client et choisis cette place : un code s'affiche.", theme::SECONDARY);
+                    theme::note(ui, "Sur l'appareil, ouvre Kinseat Client et choisis cette place : un code s'affiche.", theme::secondary());
                     let ready: Vec<(String, String)> = this.seats.iter()
                         .filter(|s| views::seat_running(&s.status))
                         .map(|s| (s.id.clone(), s.account_name.clone()))
                         .collect();
                     theme::caption(ui, "Place");
                     if ready.is_empty() {
-                        theme::note(ui, "Aucune place n'est démarrée. Démarre-la depuis Places.", theme::WARN);
+                        theme::note(ui, "Aucune place n'est démarrée. Démarre-la depuis Places.", theme::warn());
                     }
                     let names: Vec<&str> = ready.iter().map(|(_, name)| name.as_str()).collect();
                     let current = ready.iter().find(|(id, _)| *id == this.pair_seat).map_or("", |(_, name)| name);
@@ -2595,7 +2609,7 @@ impl Kinseat {
                         this.pair_seat = ready[index].0.clone();
                     }
                     code_frame(ui, |ui| {
-                        theme::note(ui, "Code affiché sur l'appareil", theme::SECONDARY);
+                        theme::note(ui, "Code affiché sur l'appareil", theme::secondary());
                         dialog::code(ui, &mut this.pair_pin, false);
                     });
                     dialog::field(ui, "Nom de l'appareil", &mut this.pair_name, "PC portable, Salon…", false, 40);
@@ -2634,7 +2648,7 @@ impl Kinseat {
         if let Some((seat, name)) = self.remove_client.clone() {
             let mut confirm = false;
             let state = self.show_dialog(ctx, "remove-client", "Retirer cet appareil ?", 400.0, |_this, ui, close_req| {
-                    theme::note(ui, format!("{name} ne pourra plus se connecter à cette place sans être associé de nouveau."), theme::SECONDARY);
+                    theme::note(ui, format!("{name} ne pourra plus se connecter à cette place sans être associé de nouveau."), theme::secondary());
                     let (cancelled, accepted) =
                         dialog::actions(ui, "Annuler", "Retirer", theme::Look::Danger, true);
                     *close_req |= cancelled || accepted;
@@ -2662,7 +2676,7 @@ impl Kinseat {
                     const MINUTES: [u32; 5] = [5, 10, 15, 30, 60];
                     let mut minutes = this.minutes.parse::<u32>().unwrap_or(10).clamp(1, 120);
                     let shown = format!("{minutes} min");
-                    theme::slider(ui, "Dans combien de temps ?", &shown, &mut minutes, 1..=120, 1, theme::ACCENT);
+                    theme::slider(ui, "Dans combien de temps ?", &shown, &mut minutes, 1..=120, 1, theme::accent());
                     if let Some(index) = theme::chips(ui, &DELAYS, |i| MINUTES[i] == minutes) {
                         minutes = MINUTES[index];
                     }
@@ -2675,7 +2689,7 @@ impl Kinseat {
                             .margin(egui::Margin::symmetric(12, 9)),
                     )
                     .on_hover_text(format!("{} caractères sur 220", this.message.chars().count()));
-                    theme::note(ui, "À zéro, le jeu et toutes ses applications se ferment, même sans sauvegarde.", theme::WARN);
+                    theme::note(ui, "À zéro, le jeu et toutes ses applications se ferment, même sans sauvegarde.", theme::warn());
                     dialog::error(ui, this.modal_error.as_deref());
                     let (cancelled, accepted) =
                         dialog::actions(ui, "Annuler", "Programmer", theme::Look::Primary, true);
@@ -2711,7 +2725,7 @@ impl Kinseat {
                     theme::note(
                         ui,
                         "Fermer maintenant fait perdre les parties non sauvegardées. La place reste là et peut être redémarrée.",
-                        theme::SECONDARY,
+                        theme::secondary(),
                     );
                     let busy = this.seat_actions_pending.contains_key(&seat);
                     let width = ui.available_width();
@@ -2725,7 +2739,7 @@ impl Kinseat {
                     disconnect = choice(ui, "Couper seulement l'image", theme::Look::Plain, !busy);
                     confirm = choice(ui, "Fermer maintenant", theme::Look::Danger, !busy);
                     if busy {
-                        theme::loader(ui, 20.0, theme::ACCENT);
+                        theme::loader(ui, 20.0, theme::accent());
                     }
                     *close_req |= warn || disconnect || confirm || dialog::dismiss(ui, "Annuler");
                 },
@@ -2757,7 +2771,7 @@ impl Kinseat {
                     "Action impossible",
                     400.0,
                     |_this, ui, close_req| {
-                        theme::note(ui, error, theme::ERR);
+                        theme::note(ui, error, theme::err());
                         *close_req |= dialog::close(ui);
                     },
                 );
@@ -2849,6 +2863,7 @@ impl eframe::App for Kinseat {
         }
         self.updates.tick(ctx);
         theme::set_reduced(ctx, self.reduced_motion);
+        theme::set_dark(ctx, self.dark);
         theme::backdrop(ctx);
         self.top_bar(ctx);
         egui::CentralPanel::default()
@@ -2881,7 +2896,7 @@ impl eframe::App for Kinseat {
                         }
                         if matches!(self.page, Page::Overview | Page::Seats) && !self.seats.is_empty() && self.health.as_ref().is_some_and(|h| !h.rdp_wrapper_active) {
                             theme::frame().show(ui, |ui| {
-                                ui.label(theme::text("Plusieurs sessions Windows ne sont pas actives : les places ne pourront pas démarrer.", 14.0, theme::WARN));
+                                ui.label(theme::text("Plusieurs sessions Windows ne sont pas actives : les places ne pourront pas démarrer.", 14.0, theme::warn()));
                                 ui.add_space(6.0);
                                 if theme::small_button(ui, "Voir les réglages Windows", theme::Look::Primary).clicked() {
                                     self.page = Page::Settings;

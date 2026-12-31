@@ -16,37 +16,41 @@ pub struct Panel {
 /// État en une phrase, et vrai si le bouton de préparation a un effet.
 fn summary(wake: &HostWake, restart: bool, prepared: bool) -> (String, egui::Color32, bool) {
     let Some(card) = &wake.adapter else {
-        return ("Aucune carte réseau connectée.".into(), theme::WARN, false);
+        return (
+            "Aucune carte réseau connectée.".into(),
+            theme::warn(),
+            false,
+        );
     };
     if !wake.supported {
         return (
             format!("La carte réseau « {card} » ne permet pas d'allumer ce PC à distance."),
-            theme::WARN,
+            theme::warn(),
             false,
         );
     }
     if restart {
         return (
             "Réglages enregistrés. Redémarre ce PC une fois pour les appliquer.".into(),
-            theme::WARN,
+            theme::warn(),
             false,
         );
     }
     match (wake.adapter_ready, wake.fast_startup) {
-        (true, false) => ("Windows est prêt.".into(), theme::OK, false),
+        (true, false) => ("Windows est prêt.".into(), theme::ok(), false),
         (true, true) => (
             "Le démarrage rapide de Windows bloque l'allumage après un arrêt.".into(),
-            theme::WARN,
+            theme::warn(),
             true,
         ),
         (false, false) if prepared => (
             format!("Windows n'autorise pas la carte réseau « {card} » à allumer ce PC. Mets à jour son pilote, puis réessaie."),
-            theme::WARN,
+            theme::warn(),
             false,
         ),
         (false, _) => (
             format!("La carte réseau « {card} » n'est pas autorisée à allumer le PC."),
-            theme::WARN,
+            theme::warn(),
             true,
         ),
     }
@@ -67,14 +71,14 @@ impl Panel {
             command = Some(Command::WakeGet);
         }
         let note = |ui: &mut egui::Ui, text: &str| {
-            ui.label(theme::text(text, 13.0, theme::SECONDARY));
+            ui.label(theme::text(text, 13.0, theme::secondary()));
         };
         theme::tile(ui, theme::Glyph::Power, theme::ENCODER, "Allumage à distance", "Depuis la veille, préparer ce PC suffit. PC éteint, il faut aussi activer « Wake on LAN » dans le BIOS, si la carte mère le propose.", |ui| {
             note(ui, "Un joueur peut allumer ce PC depuis son Client, sur le même réseau.");
             match &self.status {
                 None => note(ui, "Chargement du réglage…"),
                 Some(Err(error)) => {
-                    ui.label(theme::text(error, 14.0, theme::ERR));
+                    ui.label(theme::text(error, 14.0, theme::err()));
                     if ui
                         .add_enabled_ui(!self.pending, |ui| {
                             theme::small_button(ui, "Réessayer", theme::Look::Plain)

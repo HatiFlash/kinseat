@@ -5,16 +5,16 @@ use kinseat_ipc::Seat;
 
 pub fn status(value: &str) -> (&'static str, Color32) {
     match value {
-        "Streaming" => ("Joue", t::OK),
-        "Ready" => ("Prête", t::FAINT),
-        "Idle" => ("Arrêtée", t::FAINT),
-        "Provisioning" => ("Préparation", t::WARN),
-        "Configuring" => ("Configuration", t::WARN),
-        "Connecting" => ("Connexion", t::WARN),
-        "TearingDown" => ("Arrêt en cours", t::WARN),
-        "Error" => ("Problème", t::ERR),
-        "Recovering" => ("Rétablissement", t::WARN),
-        _ => ("État inconnu", t::WARN),
+        "Streaming" => ("Joue", t::ok()),
+        "Ready" => ("Prête", t::faint()),
+        "Idle" => ("Arrêtée", t::faint()),
+        "Provisioning" => ("Préparation", t::warn()),
+        "Configuring" => ("Configuration", t::warn()),
+        "Connecting" => ("Connexion", t::warn()),
+        "TearingDown" => ("Arrêt en cours", t::warn()),
+        "Error" => ("Problème", t::err()),
+        "Recovering" => ("Rétablissement", t::warn()),
+        _ => ("État inconnu", t::warn()),
     }
 }
 
@@ -141,15 +141,15 @@ pub fn seat_problem_banner(ui: &mut egui::Ui, raw: &str) {
         None => (raw.to_owned(), ""),
     };
     egui::Frame::new()
-        .fill(t::ERR_SOFT)
-        .stroke(Stroke::new(1.0_f32, t::ERR))
+        .fill(t::err_soft())
+        .stroke(Stroke::new(1.0_f32, t::err()))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(t::text(title, 13.0, t::ERR));
+            ui.label(t::text(title, 13.0, t::err()));
             if !advice.is_empty() {
-                ui.label(t::text(advice, 12.0, t::SECONDARY));
+                ui.label(t::text(advice, 12.0, t::secondary()));
             }
         })
         .response
@@ -187,16 +187,16 @@ pub fn activity(seat: &Seat) -> String {
 }
 
 pub fn badge(ui: &mut egui::Ui, label: &str, color: Color32) {
-    let (bg, fg) = if color == t::OK {
-        (t::OK_SOFT, t::OK)
-    } else if color == t::WARN {
-        (t::WARN_SOFT, t::WARN)
-    } else if color == t::ERR {
-        (t::ERR_SOFT, t::ERR)
-    } else if color == t::ACCENT {
-        (t::ACCENT_SOFT, t::ACCENT)
+    let (bg, fg) = if color == t::ok() {
+        (t::ok_soft(), t::ok())
+    } else if color == t::warn() {
+        (t::warn_soft(), t::warn())
+    } else if color == t::err() {
+        (t::err_soft(), t::err())
+    } else if color == t::accent() {
+        (t::accent_soft(), t::accent())
     } else {
-        (t::CANVAS, t::SECONDARY)
+        (t::canvas(), t::secondary())
     };
     let g = ui
         .painter()
@@ -279,7 +279,7 @@ pub fn empty(ui: &mut egui::Ui, title: &str, explanation: &str) {
         ui.set_width(ui.available_width().min(640.0));
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.label(t::title(title, 18.0));
-        ui.label(t::text(explanation, 14.5, t::SECONDARY));
+        ui.label(t::text(explanation, 14.5, t::secondary()));
     });
 }
 

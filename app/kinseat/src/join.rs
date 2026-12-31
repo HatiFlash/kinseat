@@ -356,7 +356,7 @@ impl Panel {
                             theme::note(
                                 ui,
                                 "Aucune place n'est démarrée. Crée-en une pour lui, ou démarre la sienne.",
-                                theme::WARN,
+                                theme::warn(),
                             );
                         } else {
                             theme::caption(ui, "Sur quelle place ?");
@@ -384,14 +384,14 @@ impl Panel {
                         }
                         if let Some(error) = self.errors.get(&request.id) {
                             ui.add_space(6.0);
-                            ui.label(theme::text(error, 13.0, theme::ERR));
+                            ui.label(theme::text(error, 13.0, theme::err()));
                         }
                         if pending.len() > 1 {
                             ui.add_space(6.0);
                             ui.label(theme::text(
                                 format!("{} autre(s) demande(s) en attente.", pending.len() - 1),
                                 13.0,
-                                theme::SECONDARY,
+                                theme::secondary(),
                             ));
                         }
                         ui.add_space(14.0);
@@ -528,7 +528,7 @@ impl Panel {
                                 ui.label(theme::text(
                                     format!("{} attend une réponse.", first.pseudo),
                                     13.0,
-                                    theme::SECONDARY,
+                                    theme::secondary(),
                                 ));
                                 if theme::small_button(
                                     ui,
@@ -569,9 +569,9 @@ impl Panel {
                 ui.add_space(6.0);
                 for (id, tracked) in &self.tracked {
                     let color = match tracked.progress {
-                        Progress::Pairing => theme::SECONDARY,
-                        Progress::Paired => theme::OK,
-                        Progress::Failed(_) => theme::ERR,
+                        Progress::Pairing => theme::secondary(),
+                        Progress::Paired => theme::ok(),
+                        Progress::Failed(_) => theme::err(),
                     };
                     ui.horizontal(|ui| {
                         ui.label(theme::text(tracked.text(), 13.5, color));

@@ -39,13 +39,13 @@ pub fn person_chip(ui: &mut egui::Ui, name: &str, active: bool) -> Response {
     ui.painter().galley(
         pos2(rect.left() + 47.0, rect.center().y - galley.size().y * 0.5),
         galley,
-        t::PRIMARY.lerp_to_gamma(Color32::WHITE, on),
+        t::primary().lerp_to_gamma(Color32::WHITE, on),
     );
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect.expand(2.0),
             CornerRadius::same(25),
-            Stroke::new(2.0_f32, t::ACCENT),
+            Stroke::new(2.0_f32, t::accent()),
             egui::StrokeKind::Inside,
         );
     }
@@ -87,7 +87,7 @@ pub fn person_line(ui: &mut egui::Ui, name: &str, sentence: &str, detail: &str) 
         pos2(left, rect.top() + top),
         sentence,
         t::title_font(15.5),
-        t::PRIMARY,
+        t::primary(),
         room,
     );
     crate::overview::paint_truncated(
@@ -95,7 +95,7 @@ pub fn person_line(ui: &mut egui::Ui, name: &str, sentence: &str, detail: &str) 
         pos2(left, rect.top() + 25.0),
         detail,
         FontId::proportional(13.5),
-        t::SECONDARY,
+        t::secondary(),
         room,
     );
 }

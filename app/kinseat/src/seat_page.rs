@@ -41,7 +41,7 @@ fn hero(ui: &mut egui::Ui, props: &Props<'_>, notice: Option<&TimedNotice>) -> O
         t::cover(ui, picture, &texture, 14, Color32::WHITE);
         if seat.status != "Streaming" {
             ui.painter()
-                .rect_filled(picture, CornerRadius::same(14), t::alpha(t::SURFACE, 110));
+                .rect_filled(picture, CornerRadius::same(14), t::alpha(t::surface(), 110));
         }
         if running {
             let rect = Rect::from_center_size(picture.center(), vec2(190.0, 46.0));
@@ -74,7 +74,7 @@ fn hero(ui: &mut egui::Ui, props: &Props<'_>, notice: Option<&TimedNotice>) -> O
                 ui.add_space(4.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(t::title(&seat.account_name, 24.0));
-                ui.label(t::text(seat_activity(seat), 15.0, t::SECONDARY));
+                ui.label(t::text(seat_activity(seat), 15.0, t::secondary()));
             });
             let rect = ui.available_rect_before_wrap();
             state_pill(
@@ -124,8 +124,8 @@ fn actions(
                         }
                     });
                 } else {
-                    t::loader(ui, 20.0, t::ACCENT);
-                    ui.label(t::text(views::activity(seat), 14.5, t::SECONDARY));
+                    t::loader(ui, 20.0, t::accent());
+                    ui.label(t::text(views::activity(seat), 14.5, t::secondary()));
                 }
                 return;
             }
@@ -175,10 +175,10 @@ fn countdown(ui: &mut egui::Ui, seat: &Seat, n: &TimedNotice) -> Option<SeatInte
             ui.add_space(12.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
-                ui.label(t::text("Temps restant", 14.0, t::SECONDARY));
+                ui.label(t::text("Temps restant", 14.0, t::secondary()));
                 ui.label(t::title(notice::clock(n.remaining()), 28.0));
                 if n.notice.phase == NoticePhase::Closing {
-                    ui.label(t::text("Fermeture en cours", 14.0, t::SECONDARY));
+                    ui.label(t::text("Fermeture en cours", 14.0, t::secondary()));
                 } else if t::button(
                     ui,
                     "Annuler",
@@ -207,7 +207,7 @@ fn memory(ui: &mut egui::Ui, seat: &Seat) {
         ui.set_width(ui.available_width());
         let (value, part) = vram_figures(used, budget);
         let color = if seat.vram_over_budget {
-            t::WARN
+            t::warn()
         } else {
             t::member_color(&seat.account_name)
         };
@@ -216,9 +216,9 @@ fn memory(ui: &mut egui::Ui, seat: &Seat) {
             "Mémoire vidéo",
             &value,
             if seat.vram_over_budget {
-                t::WARN
+                t::warn()
             } else {
-                t::PRIMARY
+                t::primary()
             },
             &part.map(|p| (p, color)).into_iter().collect::<Vec<_>>(),
         );
@@ -226,7 +226,7 @@ fn memory(ui: &mut egui::Ui, seat: &Seat) {
             ui.label(t::text(
                 "Cette place dépasse la mémoire qui lui est réservée.",
                 13.5,
-                t::WARN,
+                t::warn(),
             ));
         }
     });
@@ -257,18 +257,18 @@ fn information(ui: &mut egui::Ui, props: &Props<'_>) -> Option<SeatIntent> {
         let label_g = p.layout_no_wrap(
             label.to_owned(),
             egui::FontId::proportional(14.5),
-            t::PRIMARY,
+            t::primary(),
         );
         let label_w = label_g.size().x;
         p.galley(
             pos2(rect.left() + 42.0, rect.center().y - label_g.size().y * 0.5),
             label_g,
-            t::PRIMARY,
+            t::primary(),
         );
         let mut job = egui::text::LayoutJob::simple_singleline(
             value.clone(),
             egui::FontId::proportional(14.5),
-            t::SECONDARY,
+            t::secondary(),
         );
         job.wrap = egui::text::TextWrapping::truncate_at_width(
             (rect.width() - 42.0 - label_w - 14.0).max(30.0),
@@ -281,14 +281,14 @@ fn information(ui: &mut egui::Ui, props: &Props<'_>) -> Option<SeatIntent> {
                 rect.center().y - g.size().y * 0.5,
             ),
             g,
-            t::SECONDARY,
+            t::secondary(),
         );
         p.line_segment(
             [
                 pos2(rect.left() + 42.0, rect.bottom()),
                 pos2(rect.right(), rect.bottom()),
             ],
-            Stroke::new(1.0_f32, t::BORDER),
+            Stroke::new(1.0_f32, t::border()),
         );
         if cut {
             response.on_hover_text(value);
@@ -328,7 +328,7 @@ fn information(ui: &mut egui::Ui, props: &Props<'_>) -> Option<SeatIntent> {
         row(
             ui,
             t::Icon::Radar,
-            t::INFO,
+            t::info(),
             "Active depuis",
             seat.ready_at
                 .as_deref()
@@ -338,7 +338,7 @@ fn information(ui: &mut egui::Ui, props: &Props<'_>) -> Option<SeatIntent> {
         );
         if let Some(warning) = &seat.effective_refresh_rate_warning {
             ui.add_space(8.0);
-            ui.label(t::text(warning, 13.5, t::WARN));
+            ui.label(t::text(warning, 13.5, t::warn()));
         }
         ui.add_space(14.0);
         let width = ui.available_width();
@@ -363,7 +363,7 @@ fn information(ui: &mut egui::Ui, props: &Props<'_>) -> Option<SeatIntent> {
                 }
             }
             if ui
-                .button(t::text("Supprimer la place…", 14.0, t::ERR))
+                .button(t::text("Supprimer la place…", 14.0, t::err()))
                 .on_hover_text("Ferme la session et retire la place ; le compte Windows et ses fichiers sont conservés.")
                 .clicked()
             {
@@ -412,7 +412,7 @@ fn history(ui: &mut egui::Ui, props: &Props<'_>) -> Option<SeatIntent> {
                         n.notice.message
                     ),
                     13.5,
-                    t::SECONDARY,
+                    t::secondary(),
                 ));
             });
         }
@@ -420,7 +420,7 @@ fn history(ui: &mut egui::Ui, props: &Props<'_>) -> Option<SeatIntent> {
             ui.label(t::text(
                 format!("Et {} plus anciennes", finished.len() - SHOWN),
                 13.0,
-                t::FAINT,
+                t::faint(),
             ));
         }
     });

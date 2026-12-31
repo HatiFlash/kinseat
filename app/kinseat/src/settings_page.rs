@@ -50,6 +50,7 @@ impl Kinseat {
                 (0, _) => {
                     self.updates.startup(ui);
                     theme::tile(ui, Glyph::Eye, theme::CPU, "Affichage", "", |ui| {
+                        theme::switch(ui, "Thème sombre", "", &mut self.dark);
                         theme::switch(
                             ui,
                             "Réduire les animations",
@@ -118,12 +119,12 @@ impl Kinseat {
                             "Conseillé : {}. Pris en compte au prochain démarrage de chaque place.",
                             kinseat_ipc::interval_hz(rate.default_interval_ms)
                         ),
-                        theme::SECONDARY,
+                        theme::secondary(),
                     );
                 } else if let Some(error) = &self.refresh_rate_error {
-                    theme::note(ui, error, theme::ERR);
+                    theme::note(ui, error, theme::err());
                 } else {
-                    theme::note(ui, "Chargement du réglage…", theme::SECONDARY);
+                    theme::note(ui, "Chargement du réglage…", theme::secondary());
                 }
             },
         );
@@ -168,7 +169,7 @@ impl Kinseat {
                     theme::fact(ui, "Encore libre", &gigabytes(budget.free_mb));
                 }
                 if let Some(error) = &self.gpu_error {
-                    theme::note(ui, error, theme::ERR);
+                    theme::note(ui, error, theme::err());
                 }
             },
         );
@@ -204,14 +205,14 @@ impl Kinseat {
             "Certains programmes s'ouvrent sur ton écran à chaque démarrage de place. Tu peux les limiter à ta session.",
             |ui| {
                 let Some(tasks) = &self.logon_tasks else {
-                    theme::note(ui, "Aucun programme à signaler.", theme::SECONDARY);
+                    theme::note(ui, "Aucun programme à signaler.", theme::secondary());
                     return;
                 };
                 let open = tasks.iter().filter(|task| !task.restricted).count();
                 if open == 0 {
-                    theme::note(ui, "Tout est déjà limité à ta session.", theme::OK);
+                    theme::note(ui, "Tout est déjà limité à ta session.", theme::ok());
                 } else {
-                    theme::note(ui, crate::logon_tasks::count_label(open), theme::PRIMARY);
+                    theme::note(ui, crate::logon_tasks::count_label(open), theme::primary());
                 }
                 if theme::small_button(ui, "Voir la liste", Look::Plain).clicked() {
                     self.logon_details = true;
@@ -234,7 +235,7 @@ impl Kinseat {
                         theme::note(
                             ui,
                             "Ce compte ouvre Kinseat sans demande d'autorisation.",
-                            theme::PRIMARY,
+                            theme::primary(),
                         );
                         ui.add_enabled_ui(!self.authorization_pending, |ui| {
                             if theme::small_button(ui, "Retirer l'autorisation", Look::Plain)
@@ -257,15 +258,15 @@ impl Kinseat {
                         } else {
                             "Ce compte n'est pas autorisé. À la prochaine ouverture, Windows demandera une seule fois les droits administrateur."
                         },
-                        theme::PRIMARY,
+                        theme::primary(),
                     ),
-                    None => theme::note(ui, "Chargement…", theme::SECONDARY),
+                    None => theme::note(ui, "Chargement…", theme::secondary()),
                 }
                 if let Some((message, error)) = &self.authorization_message {
                     theme::note(
                         ui,
                         message,
-                        if *error { theme::ERR } else { theme::SECONDARY },
+                        if *error { theme::err() } else { theme::secondary() },
                     );
                 }
             },
@@ -291,10 +292,10 @@ impl Kinseat {
                         self.dispatch(Command::SettingsSet(enabled));
                     }
                 } else {
-                    theme::note(ui, "Chargement du réglage…", theme::SECONDARY);
+                    theme::note(ui, "Chargement du réglage…", theme::secondary());
                 }
                 if let Some(error) = &self.settings_error {
-                    theme::note(ui, error, theme::ERR);
+                    theme::note(ui, error, theme::err());
                 }
             },
         );
@@ -311,7 +312,7 @@ impl Kinseat {
                 theme::note(
                     ui,
                     "Crée un rapport, puis envoie le fichier .zip.",
-                    theme::SECONDARY,
+                    theme::secondary(),
                 );
                 ui.add_enabled_ui(!self.export_pending, |ui| {
                     if theme::small_button(ui, "Créer un rapport", Look::Primary).clicked() {
@@ -323,7 +324,7 @@ impl Kinseat {
                     }
                 });
                 if self.export_pending {
-                    theme::note(ui, "Création du rapport en cours…", theme::SECONDARY);
+                    theme::note(ui, "Création du rapport en cours…", theme::secondary());
                 }
                 if let Some(path) = self.export_path.clone() {
                     theme::note(
@@ -333,9 +334,9 @@ impl Kinseat {
                         } else {
                             "Rapport créé"
                         },
-                        theme::OK,
+                        theme::ok(),
                     );
-                    theme::note(ui, &path, theme::SECONDARY);
+                    theme::note(ui, &path, theme::secondary());
                     let open = ui
                         .add_enabled_ui(!self.demo, |ui| {
                             theme::small_button(ui, "Ouvrir le dossier", Look::Plain).clicked()
@@ -347,7 +348,7 @@ impl Kinseat {
                     }
                 }
                 if let Some(error) = &self.export_error {
-                    theme::note(ui, error, theme::ERR);
+                    theme::note(ui, error, theme::err());
                 }
             },
         );
@@ -381,10 +382,10 @@ impl Kinseat {
                     self.dispatch(Command::DiagnosticsSetLevel(LEVELS[index]));
                 }
                 if self.diagnostic_level.is_none() && !self.demo {
-                    theme::note(ui, "Chargement du niveau…", theme::SECONDARY);
+                    theme::note(ui, "Chargement du niveau…", theme::secondary());
                 }
                 if let Some(error) = &self.diagnostic_error {
-                    theme::note(ui, error, theme::ERR);
+                    theme::note(ui, error, theme::err());
                 }
             },
         );
@@ -451,10 +452,10 @@ impl Kinseat {
                             };
                         });
                         if busy {
-                            theme::note(ui, "Opération en cours…", theme::SECONDARY);
+                            theme::note(ui, "Opération en cours…", theme::secondary());
                         }
                         if let Some((ok, message)) = &self.seat_settings_status {
-                            theme::note(ui, message, if *ok { theme::OK } else { theme::ERR });
+                            theme::note(ui, message, if *ok { theme::ok() } else { theme::err() });
                         }
                     });
             },
@@ -492,7 +493,7 @@ impl Kinseat {
             theme::note(
                 ui,
                 "La place utilise plus de mémoire vidéo que prévu.",
-                theme::WARN,
+                theme::warn(),
             );
         }
         graphics::selector(ui, "seat-graphics", &mut self.graphics_choice);
@@ -520,7 +521,7 @@ impl Kinseat {
         theme::note(
             ui,
             "Réactive pour les jeux rapides, nette pour une image plus fine. Appliqué au prochain lancement.",
-            theme::SECONDARY,
+            theme::secondary(),
         );
         // Un profil personnalisé porte déjà sa propre résolution, juste au-dessus.
         if current != "Custom" {
@@ -615,7 +616,7 @@ impl Kinseat {
                         theme::note(
                             ui,
                             format!("{}, {}", process.name, process.category),
-                            theme::SECONDARY,
+                            theme::secondary(),
                         );
                     }
                 });
@@ -654,7 +655,7 @@ fn seat_startup(ui: &mut egui::Ui, seat: &kinseat_ipc::Seat) -> SeatCommand {
     theme::note(
         ui,
         "Sinon, elle reste arrêtée jusqu'à ce que tu la démarres.",
-        theme::SECONDARY,
+        theme::secondary(),
     );
     if let Some(mut allowed) = seat.player_can_start {
         ui.separator();
@@ -667,7 +668,7 @@ fn seat_startup(ui: &mut egui::Ui, seat: &kinseat_ipc::Seat) -> SeatCommand {
         theme::note(
             ui,
             "Depuis son Client. Si tu fermes la place, elle reste fermée jusqu'à ce que tu la rouvres.",
-            theme::SECONDARY,
+            theme::secondary(),
         );
     }
     command
@@ -702,7 +703,7 @@ fn seat_repair(ui: &mut egui::Ui) -> SeatCommand {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 theme::caption(ui, label);
-                theme::note(ui, help, theme::SECONDARY);
+                theme::note(ui, help, theme::secondary());
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::small_button(ui, "Réparer", Look::Plain).clicked() {

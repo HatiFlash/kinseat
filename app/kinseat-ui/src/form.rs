@@ -37,6 +37,8 @@ pub enum Glyph {
     Stats,
     Folder,
     Leaf,
+    Sun,
+    Moon,
 }
 
 pub fn glyph(painter: &Painter, rect: Rect, kind: Glyph, color: Color32) {
@@ -281,6 +283,26 @@ pub fn glyph(painter: &Painter, rect: Rect, kind: Glyph, color: Color32) {
             line(&[(-0.36, 0.10), (-0.22, 0.30), (-0.02, 0.34)]);
             line(&[(-0.40, 0.42), (0.08, -0.02)]);
         }
+        Glyph::Sun => {
+            circle(0.0, 0.0, 0.17);
+            for i in 0..8 {
+                let (x, y) = (i as f32 * TAU / 8.0).sin_cos();
+                line(&[(x * 0.29, y * 0.29), (x * 0.40, y * 0.40)]);
+            }
+        }
+        Glyph::Moon => {
+            // Deux arcs qui se rejoignent aux pointes du croissant.
+            let along = |x: f32, y: f32, r: f32, from: f32, to: f32| {
+                (0..=24).map(move |i| {
+                    let a = (from + (to - from) * i as f32 / 24.0).to_radians();
+                    (x + r * a.cos(), y + r * a.sin())
+                })
+            };
+            let points: Vec<_> = along(0.0, 0.0, 0.38, 6.7, 263.3)
+                .chain(along(0.19, -0.19, 0.30, 218.7, 51.3))
+                .collect();
+            line(&points);
+        }
     }
 }
 
@@ -315,7 +337,7 @@ fn focus_ring(ui: &Ui, rect: Rect, radius: f32) {
     ui.painter().rect_stroke(
         rect.expand(2.0),
         radius + 2.0,
-        Stroke::new(2.0_f32, ACCENT_BORDER),
+        Stroke::new(2.0_f32, accent_border()),
         StrokeKind::Outside,
     );
 }
@@ -372,7 +394,7 @@ pub fn settings_layout(
             );
             if hover > 0.0 {
                 ui.painter()
-                    .rect_filled(rect, 15.0, HOVER.gamma_multiply(hover));
+                    .rect_filled(rect, 15.0, hover_fill().gamma_multiply(hover));
             }
             if response.has_focus() {
                 focus_ring(ui, rect.shrink(2.0), 14.0);
@@ -391,7 +413,7 @@ pub fn settings_layout(
                 ui,
                 label,
                 font,
-                PRIMARY,
+                primary(),
                 rect.right() - badge.right() - 20.0,
             );
             ui.painter().galley(
@@ -400,7 +422,7 @@ pub fn settings_layout(
                     rect.center().y - galley.size().y * 0.5,
                 ),
                 galley,
-                PRIMARY,
+                primary(),
             );
             if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 *selected = index;
@@ -448,13 +470,13 @@ pub fn tiles(ui: &mut Ui, mut column: impl FnMut(&mut Ui, usize)) {
 pub fn heading(ui: &mut Ui, kind: Glyph, color: Color32, title: &str, hint: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
     let badge = Rect::from_min_size(rect.min, Vec2::splat(32.0));
-    glyph(ui.painter(), badge.shrink(5.0), kind, shade(color, -0.12));
+    glyph(ui.painter(), badge.shrink(5.0), kind, line_tone(color));
     let room = rect.width() - 44.0 - if hint.is_empty() { 0.0 } else { 34.0 };
-    let galley = fitted(ui, title, bold(ui, 16.5), PRIMARY, room);
+    let galley = fitted(ui, title, bold(ui, 16.5), primary(), room);
     ui.painter().galley(
         pos2(badge.right() + 7.0, rect.center().y - galley.size().y * 0.5),
         galley,
-        PRIMARY,
+        primary(),
     );
     if hint.is_empty() {
         return;
@@ -472,21 +494,24 @@ pub fn heading(ui: &mut Ui, kind: Glyph, color: Color32, title: &str, hint: &str
         egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Aide : {title}"))
     });
     let lit = open || response.hovered() || response.has_focus();
-    ui.painter()
-        .circle_filled(help.center(), 11.0, if lit { ACCENT_SOFT } else { SURFACE });
+    ui.painter().circle_filled(
+        help.center(),
+        11.0,
+        if lit { accent_soft() } else { surface() },
+    );
     ui.painter().text(
         help.center(),
         Align2::CENTER_CENTER,
         "?",
         bold(ui, 13.0),
-        if lit { ACCENT } else { SECONDARY },
+        if lit { accent() } else { secondary() },
     );
     if response.clicked() {
         open = !open;
         ui.data_mut(|d| d.insert_temp(id, open));
     }
     if open {
-        note(ui, hint, SECONDARY);
+        note(ui, hint, secondary());
     } else {
         response.on_hover_ui(|ui| {
             ui.set_max_width(320.0);
@@ -522,7 +547,7 @@ pub fn note(ui: &mut Ui, text: impl Into<String>, color: Color32) {
 
 /// Nom d'un réglage, au-dessus de son contrôle.
 pub fn caption(ui: &mut Ui, text: &str) {
-    ui.label(egui::RichText::new(text).size(14.0).color(PRIMARY));
+    ui.label(egui::RichText::new(text).size(14.0).color(primary()));
 }
 
 /// « Nom … valeur » sur une ligne ; la valeur complète est dans l'infobulle.
@@ -532,20 +557,20 @@ pub fn fact(ui: &mut Ui, label: &str, value: &str) {
         ui,
         label,
         FontId::proportional(14.0),
-        SECONDARY,
+        secondary(),
         rect.width() * 0.5,
     );
     let room = rect.width() - name.size().x - 16.0;
-    let value_text = fitted(ui, value, bold(ui, 14.0), PRIMARY, room);
+    let value_text = fitted(ui, value, bold(ui, 14.0), primary(), room);
     let y = |g: &Galley| rect.center().y - g.size().y * 0.5;
     let (name_y, value_y) = (y(&name), y(&value_text));
     let cut = value_text.elided;
     ui.painter()
-        .galley(pos2(rect.left(), name_y), name, SECONDARY);
+        .galley(pos2(rect.left(), name_y), name, secondary());
     ui.painter().galley(
         pos2(rect.right() - value_text.size().x, value_y),
         value_text,
-        PRIMARY,
+        primary(),
     );
     if cut {
         response.on_hover_text(value);
@@ -567,7 +592,7 @@ pub fn paint_switch(ui: &Ui, rect: Rect, on: bool, response: &Response) {
         if held { 1.0 } else { 0.0 },
         PRESS,
     ) * 5.0;
-    let color = Color32::from_rgb(0xae, 0xb4, 0xc2).lerp_to_gamma(ENCODER, t);
+    let color = switch_off().lerp_to_gamma(ENCODER, t);
     let r = rect.height() * 0.5;
     gradient(
         ui.painter(),
@@ -580,7 +605,7 @@ pub fn paint_switch(ui: &Ui, rect: Rect, on: bool, response: &Response) {
     let left = rect.left() + 2.5 + size.x * 0.5;
     let right = rect.right() - 2.5 - size.x * 0.5;
     let center = pos2(left + (right - left) * t, rect.center().y);
-    paint_raised(ui.painter(), Rect::from_center_size(center, size), r);
+    paint_knob(ui.painter(), Rect::from_center_size(center, size), r);
 }
 
 /// Interrupteur seul, sans libellé.
@@ -600,7 +625,7 @@ pub fn switch(ui: &mut Ui, label: &str, hint: &str, value: &mut bool) -> Respons
     let galley = ui.painter().layout(
         label.to_owned(),
         FontId::proportional(14.5),
-        PRIMARY,
+        primary(),
         (width - 58.0).max(40.0),
     );
     let height = (galley.size().y + 10.0).max(32.0);
@@ -616,7 +641,7 @@ pub fn switch(ui: &mut Ui, label: &str, hint: &str, value: &mut bool) -> Respons
     ui.painter().galley(
         pos2(rect.left(), rect.center().y - galley.size().y * 0.5),
         galley,
-        PRIMARY,
+        primary(),
     );
     let knob = Rect::from_center_size(pos2(rect.right() - 21.0, rect.center().y), vec2(42.0, 25.0));
     paint_switch(ui, knob, on, &response);
@@ -643,7 +668,7 @@ pub fn segments(ui: &mut Ui, labels: &[&str], selected: Option<usize>) -> Option
         .iter()
         .map(|label| {
             ui.painter()
-                .layout_no_wrap((*label).to_owned(), font.clone(), PRIMARY)
+                .layout_no_wrap((*label).to_owned(), font.clone(), primary())
                 .size()
                 .x
         })
@@ -652,13 +677,7 @@ pub fn segments(ui: &mut Ui, labels: &[&str], selected: Option<usize>) -> Option
         return chips(ui, labels, |i| Some(i) == selected);
     }
     let (rect, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
-    gradient(
-        ui.painter(),
-        rect,
-        14.0,
-        shade(TRACK, -0.02),
-        shade(TRACK, 0.2),
-    );
+    gradient(ui.painter(), rect, 14.0, shade(track(), -0.02), track_low());
     let base = ui.next_auto_id();
     ui.skip_ahead_auto_ids(1);
     let mut chosen = None;
@@ -688,8 +707,8 @@ pub fn segments(ui: &mut Ui, labels: &[&str], selected: Option<usize>) -> Option
             response.hovered() && !active,
         );
         if hover > 0.0 {
-            let white = alpha(Color32::WHITE, (130.0 * hover) as u8);
-            ui.painter().rect_filled(r, 11.0, white);
+            let lit = alpha(glow(), (130.0 * hover) as u8);
+            ui.painter().rect_filled(r, 11.0, lit);
         }
         if response.has_focus() {
             focus_ring(ui, r.shrink(2.0), 10.0);
@@ -703,7 +722,7 @@ pub fn segments(ui: &mut Ui, labels: &[&str], selected: Option<usize>) -> Option
             } else {
                 FontId::proportional(14.0)
             },
-            if active { PRIMARY } else { SECONDARY },
+            if active { primary() } else { secondary() },
         );
         if response.clicked() && !active {
             chosen = Some(index);
@@ -727,7 +746,7 @@ pub fn chips(ui: &mut Ui, labels: &[&str], active: impl Fn(usize) -> bool) -> Op
 }
 
 pub fn chip(ui: &mut Ui, label: &str, active: bool) -> Response {
-    let color = if active { ON_ACCENT } else { PRIMARY };
+    let color = if active { ON_ACCENT } else { primary() };
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), bold(ui, 13.5), color);
@@ -739,12 +758,12 @@ pub fn chip(ui: &mut Ui, label: &str, active: bool) -> Response {
     });
     let start = press_start(ui);
     if active {
-        paint_color(ui.painter(), rect, 17.0, ACCENT);
+        paint_color(ui.painter(), rect, 17.0, accent());
     } else {
         paint_raised(ui.painter(), rect, 17.0);
         let hover = fade(ui.ctx(), response.id.with("survol"), response.hovered());
         ui.painter()
-            .rect_filled(rect, 17.0, ACCENT_SOFT.gamma_multiply(hover));
+            .rect_filled(rect, 17.0, accent_soft().gamma_multiply(hover));
     }
     if response.has_focus() {
         focus_ring(ui, rect, 17.0);
@@ -824,19 +843,19 @@ pub fn slider(
     response.widget_info(|| egui::WidgetInfo::slider(enabled, f64::from(now), label));
 
     let p = ui.painter();
-    let shown_galley = p.layout_no_wrap(shown.to_owned(), bold(ui, 14.0), PRIMARY);
+    let shown_galley = p.layout_no_wrap(shown.to_owned(), bold(ui, 14.0), primary());
     let name = fitted(
         ui,
         label,
         FontId::proportional(14.0),
-        PRIMARY,
+        primary(),
         rect.width() - shown_galley.size().x - 12.0,
     );
-    p.galley(rect.left_top(), name, PRIMARY);
+    p.galley(rect.left_top(), name, primary());
     p.galley(
         pos2(rect.right() - shown_galley.size().x, rect.top()),
         shown_galley,
-        PRIMARY,
+        primary(),
     );
     let f = ((shown_value - min as f32) / span).clamp(0.0, 1.0);
     let x = track.left() + r + f * (track.width() - 2.0 * r);
@@ -849,7 +868,7 @@ pub fn slider(
             alpha(color, (44.0 * held) as u8),
         );
     }
-    paint_raised(p, knob, r);
+    paint_knob(p, knob, r);
     p.circle_stroke(
         knob.center(),
         r,
@@ -881,6 +900,45 @@ pub fn small_button(ui: &mut Ui, label: &str, look: Look) -> Response {
     button(ui, label, look, 0.0, 38.0, font)
 }
 
+/// Bouton rond de la barre du haut : lune en clair, soleil en sombre.
+pub fn theme_button(ui: &mut Ui, dark: &mut bool) -> Response {
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
+    let name = if *dark {
+        "Passer au thème clair"
+    } else {
+        "Passer au thème sombre"
+    };
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
+    if response.clicked() {
+        *dark = !*dark;
+        response.mark_changed();
+        ui.ctx().request_repaint();
+    }
+    let start = press_start(ui);
+    let hover = fade(ui.ctx(), response.id.with("survol"), response.hovered());
+    paint_bubble(ui.painter(), rect, 20, 0.0);
+    if hover > 0.0 {
+        let lit = accent_soft().gamma_multiply(hover);
+        ui.painter().circle_filled(rect.center(), 19.0, lit);
+    }
+    // L'un grandit pendant que l'autre s'efface.
+    let night = darkness();
+    for (kind, shown) in [(Glyph::Moon, 1.0 - night), (Glyph::Sun, night)] {
+        if shown > 0.02 {
+            let place = Rect::from_center_size(rect.center(), Vec2::splat(12.0 + 9.0 * shown));
+            glyph(ui.painter(), place, kind, primary().gamma_multiply(shown));
+        }
+    }
+    if response.has_focus() {
+        focus_ring(ui, rect, 20.0);
+    }
+    press_end(ui, start, &response);
+    response
+        .on_hover_text(name)
+        .on_hover_cursor(CursorIcon::PointingHand)
+}
+
 /// À appeler en tête d'un menu qui s'ouvre : lignes hautes, faciles à viser, sans cadre.
 pub fn menu_style(ui: &mut Ui) {
     ui.set_min_width(232.0);
@@ -897,8 +955,8 @@ pub fn menu_style(ui: &mut Ui) {
         state.expansion = 0.0;
         state.bg_stroke = Stroke::NONE;
     }
-    style.visuals.widgets.hovered.weak_bg_fill = CANVAS;
-    style.visuals.widgets.active.weak_bg_fill = TRACK;
+    style.visuals.widgets.hovered.weak_bg_fill = canvas();
+    style.visuals.widgets.active.weak_bg_fill = track();
 }
 
 /// Bulle d'un menu qui s'ouvre.
@@ -906,7 +964,7 @@ pub fn menu_frame() -> egui::Frame {
     bubble()
         .inner_margin(8)
         .corner_radius(16)
-        .stroke(Stroke::new(1.0_f32, BORDER_STRONG))
+        .stroke(Stroke::new(1.0_f32, border_strong()))
 }
 
 /// Libellé puis champ de saisie.
@@ -925,7 +983,7 @@ pub fn field(
 /// Message d'erreur sous les champs, s'il y en a un.
 pub fn error(ui: &mut Ui, message: Option<&str>) {
     if let Some(message) = message {
-        note(ui, message, ERR);
+        note(ui, message, err());
     }
 }
 
@@ -1041,7 +1099,7 @@ pub fn tabs(
         );
         if hover > 0.0 {
             ui.painter()
-                .rect_filled(*cell, radius, HOVER.gamma_multiply(hover));
+                .rect_filled(*cell, radius, hover_fill().gamma_multiply(hover));
         }
         if response.has_focus() {
             focus_ring(ui, *cell, radius);
@@ -1049,9 +1107,9 @@ pub fn tabs(
         // Le texte fonce à mesure que la pastille arrive dessous.
         let near = (1.0 - (at - index as f32).abs()).clamp(0.0, 1.0);
         let color = if enabled {
-            SECONDARY.lerp_to_gamma(PRIMARY, near)
+            secondary().lerp_to_gamma(primary(), near)
         } else {
-            BORDER_STRONG
+            faint().gamma_multiply(0.65)
         };
         ui.painter()
             .galley(cell.center() - galley.size() * 0.5, galley, color);

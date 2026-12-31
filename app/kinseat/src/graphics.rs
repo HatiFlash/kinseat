@@ -75,7 +75,7 @@ pub fn selector(ui: &mut egui::Ui, id: impl std::hash::Hash, choice: &mut Graphi
         }
         ui.horizontal(|ui| {
             ui.set_min_height(34.0);
-            theme::note(ui, "Ou une autre taille :", theme::SECONDARY);
+            theme::note(ui, "Ou une autre taille :", theme::secondary());
             ui.add(egui::DragValue::new(&mut size.0).range(640..=7680));
             ui.label("×");
             ui.add(egui::DragValue::new(&mut size.1).range(480..=4320));
@@ -114,7 +114,7 @@ pub fn gauge(ui: &mut egui::Ui, budget: Option<&GpuBudget>, choice: &GraphicsCho
         let over = choice.budget_mb() > budget.free_mb;
         let go = |mb: u64| format!("{:.1}", mb as f64 / 1024.0).replace('.', ",");
         ui.horizontal(|ui| {
-            ui.label(theme::text("Mémoire graphique", 14.0, theme::PRIMARY));
+            ui.label(theme::text("Mémoire graphique", 14.0, theme::primary()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(theme::title(
                     format!(
@@ -129,13 +129,13 @@ pub fn gauge(ui: &mut egui::Ui, budget: Option<&GpuBudget>, choice: &GraphicsCho
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 12.0), egui::Sense::hover());
         let part = |mb: u64| mb as f32 / budget.usable_mb.max(1) as f32;
-        let color = if over { theme::WARN } else { theme::ACCENT };
+        let color = if over { theme::warn() } else { theme::accent() };
         theme::live_gauge(
             ui,
             ui.id().with("memoire-graphique"),
             rect,
             &[
-                (part(used_mb), theme::BORDER_STRONG),
+                (part(used_mb), theme::border_strong()),
                 (part(choice.budget_mb()), color),
             ],
         );
@@ -146,16 +146,16 @@ pub fn gauge(ui: &mut egui::Ui, budget: Option<&GpuBudget>, choice: &GraphicsCho
         ));
         if over {
             ui.add_space(4.0);
-            ui.label(theme::text("Il n’y a pas assez de mémoire graphique libre. Choisis un réglage plus léger ou ferme une autre place.", 13.0, theme::WARN));
+            ui.label(theme::text("Il n’y a pas assez de mémoire graphique libre. Choisis un réglage plus léger ou ferme une autre place.", 13.0, theme::warn()));
         }
     } else {
         ui.label(theme::text(
             "Budget VRAM indisponible : vérifie la connexion ou mets à jour le service.",
             13.0,
-            theme::SECONDARY,
+            theme::secondary(),
         ));
     }
-    ui.label(theme::text("Windows ne réserve pas la VRAM : le budget est indicatif. L'utilisation réelle est mesurée et un dépassement est signalé.", 12.0, theme::FAINT));
+    ui.label(theme::text("Windows ne réserve pas la VRAM : le budget est indicatif. L'utilisation réelle est mesurée et un dépassement est signalé.", 12.0, theme::faint()));
 }
 
 pub fn error_text(error: &str) -> String {

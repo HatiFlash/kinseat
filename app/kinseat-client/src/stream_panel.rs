@@ -82,21 +82,21 @@ fn figure(ui: &mut egui::Ui, kind: t::Glyph, color: Color32, label: &str, value:
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(14.0),
-        t::SECONDARY,
+        t::secondary(),
     );
     let number = p.text(
         rect.left_bottom() + egui::vec2(15.0, -12.0),
         egui::Align2::LEFT_BOTTOM,
         value,
         t::title_font(24.0),
-        t::PRIMARY,
+        t::primary(),
     );
     p.text(
         number.right_bottom() + egui::vec2(6.0, -4.0),
         egui::Align2::LEFT_BOTTOM,
         unit,
         egui::FontId::proportional(13.5),
-        t::SECONDARY,
+        t::secondary(),
     );
 }
 
@@ -111,15 +111,15 @@ fn round_action(ui: &mut egui::Ui, width: f32, kind: t::Glyph, label: &str, hint
     let p = ui.painter();
     t::paint_raised(p, circle, 26.0);
     if response.hovered() || response.has_focus() {
-        p.circle_filled(circle.center(), 26.0, t::ACCENT_SOFT);
+        p.circle_filled(circle.center(), 26.0, t::accent_soft());
     }
-    t::glyph(p, circle.shrink(15.0), kind, t::PRIMARY);
+    t::glyph(p, circle.shrink(15.0), kind, t::primary());
     p.text(
         rect.center_bottom() - egui::vec2(0.0, 2.0),
         egui::Align2::CENTER_BOTTOM,
         label,
         egui::FontId::proportional(12.5),
-        t::PRIMARY,
+        t::primary(),
     );
     response
         .on_hover_text(hint)
@@ -174,7 +174,7 @@ fn draw_bubbles(
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.add(egui::Label::new(t::title(&snapshot.name, 17.0)).truncate());
-                ui.add(egui::Label::new(t::text(&snapshot.host, 13.0, t::SECONDARY)).truncate());
+                ui.add(egui::Label::new(t::text(&snapshot.host, 13.0, t::secondary())).truncate());
             });
         });
         ui.add_space(4.0);
@@ -246,7 +246,7 @@ fn draw_bubbles(
         let width = ui.available_width();
         let font = t::title_font(14.5);
         if snapshot.state.confirm_quit {
-            ui.label(t::text("Quitter la partie ?", 14.5, t::PRIMARY));
+            ui.label(t::text("Quitter la partie ?", 14.5, t::primary()));
             ui.horizontal(|ui| {
                 let half = (width - GAP) * 0.5;
                 if t::button(ui, "Rester", t::Look::Plain, half, 42.0, font.clone()).clicked() {

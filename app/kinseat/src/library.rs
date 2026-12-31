@@ -109,10 +109,10 @@ fn access_folder(game: &kinseat_ipc::GameEntry) -> &str {
 fn access_warning(status: Option<&str>) -> Option<(egui::Color32, &'static str)> {
     match status {
         Some("denied") => Some((
-            t::WARN,
+            t::warn(),
             "ne peut pas ouvrir ce jeu : il est dans un dossier auquel son compte n'a pas accès.",
         )),
-        Some("missing") => Some((t::ERR, "fichier introuvable")),
+        Some("missing") => Some((t::err(), "fichier introuvable")),
         _ => None,
     }
 }
@@ -650,7 +650,7 @@ impl Panel {
                         p.circle_filled(at, 10.0, Color32::WHITE.gamma_multiply(strong));
                         p.line_segment(
                             [at - vec2(4.5, 0.0), at + vec2(4.5, 0.0)],
-                            egui::Stroke::new(2.0_f32, t::PRIMARY.gamma_multiply(strong)),
+                            egui::Stroke::new(2.0_f32, t::primary().gamma_multiply(strong)),
                         );
                     }
                     t::press_end(ui, start, &response);
@@ -720,7 +720,7 @@ impl Panel {
             self.filter = index;
         }
         if let Some(error) = &self.error {
-            t::note(ui, error, t::ERR);
+            t::note(ui, error, t::err());
         }
         let search = self.search.trim().to_lowercase();
         const SECTIONS: [(&str, &[Kind]); 4] = [
@@ -786,7 +786,7 @@ impl Panel {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 8.0;
                 ui.label(t::title(title, 18.0));
-                t::note(ui, text, t::SECONDARY);
+                t::note(ui, text, t::secondary());
                 ui.add_space(4.0);
                 if t::small_button(ui, "Choisir un programme", t::Look::Plain).clicked() {
                     self.browse(ui.ctx().clone());
@@ -831,12 +831,12 @@ impl Panel {
                     t::member_color(player).gamma_multiply(on),
                 );
                 ui.painter()
-                    .rect_filled(ring, CornerRadius::same(21), t::PANEL);
+                    .rect_filled(ring, CornerRadius::same(21), t::panel());
             } else if hover > 0.0 {
                 ui.painter().rect_filled(
                     icon.expand(5.0),
                     CornerRadius::same(22),
-                    t::alpha(Color32::WHITE, (190.0 * hover) as u8),
+                    t::alpha(t::glow(), (190.0 * hover) as u8),
                 );
             }
             let art = self
@@ -847,7 +847,7 @@ impl Panel {
                 ui.painter().rect_stroke(
                     icon.expand(6.0),
                     CornerRadius::same(24),
-                    egui::Stroke::new(2.0_f32, t::ACCENT),
+                    egui::Stroke::new(2.0_f32, t::accent()),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -871,7 +871,7 @@ impl Panel {
                 let color = entry
                     .warning
                     .map_or_else(|| t::member_color(player), |(color, _)| color);
-                p.circle_filled(badge.center(), badge.width() * 0.5 + 2.0, Color32::WHITE);
+                p.circle_filled(badge.center(), badge.width() * 0.5 + 2.0, t::panel());
                 p.circle_filled(badge.center(), badge.width() * 0.5, color);
                 if entry.warning.is_some() {
                     let font = t::title_font(16.0);
@@ -893,7 +893,7 @@ impl Panel {
                 cell.x - 12.0,
                 &entry.name,
                 13.5,
-                t::PRIMARY,
+                t::primary(),
             );
             if entry.kind == Kind::Emulator {
                 caption(
@@ -902,7 +902,7 @@ impl Panel {
                     cell.x - 6.0,
                     &entry.about,
                     12.5,
-                    t::SECONDARY,
+                    t::secondary(),
                 );
             }
             t::press_end(ui, start, &response);
@@ -926,7 +926,7 @@ impl Panel {
                 t::paint_raised(ui.painter(), more, 13.0);
                 for x in [-5.0, 0.0, 5.0] {
                     ui.painter()
-                        .circle_filled(more.center() + vec2(x, 0.0), 1.7, t::PRIMARY);
+                        .circle_filled(more.center() + vec2(x, 0.0), 1.7, t::primary());
                 }
                 details |= button.clicked();
             }
@@ -950,7 +950,7 @@ impl Panel {
                     ui.set_max_width(300.0);
                     ui.label(t::title(&entry.name, 14.5));
                     if !entry.about.is_empty() {
-                        ui.label(t::text(&entry.about, 13.5, t::SECONDARY));
+                        ui.label(t::text(&entry.about, 13.5, t::secondary()));
                     }
                     if let Some((color, message)) = entry.warning {
                         ui.label(t::text(format!("{player} {message}"), 13.5, color));
@@ -991,19 +991,19 @@ impl Panel {
                 ui.vertical(|ui| {
                     ui.add_space(8.0);
                     ui.label(t::title(&entry.name, 19.0));
-                    ui.label(t::text(&entry.about, 14.0, t::SECONDARY));
+                    ui.label(t::text(&entry.about, 14.0, t::secondary()));
                 });
             });
             if let Some((color, message)) = entry.warning {
                 t::note(ui, format!("{player} {message}"), color);
-                if color == t::WARN {
+                if color == t::warn() {
                     t::note(
                         ui,
                         format!(
                             "Kinseat peut lui donner le droit de lire et de lancer ce qui est dans « {} ».",
                             access_folder(game)
                         ),
-                        t::SECONDARY,
+                        t::secondary(),
                     );
                     ui.add_enabled_ui(free, |ui| {
                         if t::small_button(ui, "Donner l'accès au dossier", t::Look::Primary).clicked() {
@@ -1016,7 +1016,7 @@ impl Panel {
                 }
             }
             if matches!(entry.kind, Kind::Game | Kind::Emulator) {
-                t::note(ui, save_label(&options), t::SECONDARY);
+                t::note(ui, save_label(&options), t::secondary());
                 let mut from_host = options.start_from_host_save;
                 ui.add_enabled_ui(free, |ui| {
                     if t::switch(
@@ -1038,12 +1038,12 @@ impl Panel {
                     t::note(
                         ui,
                         format!("Un joueur connecté à ton compte {store} partage tes parties en ligne."),
-                        t::WARN,
+                        t::warn(),
                     );
                 }
             }
             if entry.warning.is_none() {
-                ui.label(t::text(&game.install_path, 13.0, t::SECONDARY));
+                ui.label(t::text(&game.install_path, 13.0, t::secondary()));
             }
             ui.add_space(6.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1116,9 +1116,9 @@ impl Panel {
                     } else {
                         "Lancée telle quelle, sans séparation des fichiers."
                     },
-                    t::SECONDARY,
+                    t::secondary(),
                 );
-                ui.label(t::text(&draft.exe, 13.0, t::SECONDARY));
+                ui.label(t::text(&draft.exe, 13.0, t::secondary()));
                 ui.add_space(6.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let named = !draft.name.trim().is_empty();
@@ -1169,9 +1169,9 @@ fn draft(exe: &str) -> Draft {
 fn waiting(ui: &mut egui::Ui, text: &str) {
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        t::loader(ui, 20.0, t::ACCENT);
+        t::loader(ui, 20.0, t::accent());
         ui.add_space(4.0);
-        ui.label(t::text(text, 14.5, t::SECONDARY));
+        ui.label(t::text(text, 14.5, t::secondary()));
     });
 }
 
@@ -1244,8 +1244,8 @@ mod tests {
         assert_eq!(access_warning(None), None);
         assert_eq!(access_warning(Some("unknown")), None);
         assert_eq!(access_warning(Some("ok")), None);
-        assert_eq!(access_warning(Some("denied")).unwrap().0, t::WARN);
-        assert_eq!(access_warning(Some("missing")).unwrap().0, t::ERR);
+        assert_eq!(access_warning(Some("denied")).unwrap().0, t::warn());
+        assert_eq!(access_warning(Some("missing")).unwrap().0, t::err());
         let legacy: kinseat_ipc::GameEntry = serde_json::from_value(serde_json::json!({
             "id":"game", "name":"Jeu", "source":"manual", "installPath":"C:\\Jeux\\Jeu",
             "exePath":"C:\\Jeux\\Jeu\\game.exe", "assignedTo":["Alice"]

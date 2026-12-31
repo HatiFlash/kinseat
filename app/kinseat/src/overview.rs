@@ -109,11 +109,6 @@ pub fn state_pill(
         ),
         None => {
             let (label, color) = views::status(&seat.status);
-            let color = match color {
-                t::FAINT => t::SECONDARY,
-                t::WARN => t::NOTICE,
-                other => other,
-            };
             (label.to_owned(), color)
         }
     };
@@ -152,7 +147,7 @@ fn seat_card(ui: &mut egui::Ui, props: &Props<'_>, seat: &Seat, width: f32) -> O
         ui.painter().rect_stroke(
             r,
             CornerRadius::same(t::RADIUS),
-            Stroke::new(2.5_f32, t::ACCENT),
+            Stroke::new(2.5_f32, t::accent()),
             egui::StrokeKind::Outside,
         );
     }
@@ -161,15 +156,11 @@ fn seat_card(ui: &mut egui::Ui, props: &Props<'_>, seat: &Seat, width: f32) -> O
     let playing = seat.status == "Streaming";
     let picture = Rect::from_min_size(r.min + vec2(10.0, 10.0), vec2(width - 20.0, picture_h));
     let landscape = t::landscape(ui.ctx(), name);
-    let tint = if playing {
-        Color32::WHITE
-    } else {
-        Color32::from_rgb(0xb4, 0xba, 0xc6)
-    };
+    let tint = if playing { Color32::WHITE } else { t::idle() };
     t::cover(ui, picture, &landscape, 14, tint);
     if !playing {
         ui.painter()
-            .rect_filled(picture, CornerRadius::same(14), t::alpha(t::SURFACE, 96));
+            .rect_filled(picture, CornerRadius::same(14), t::alpha(t::surface(), 96));
     }
 
     let mut intent = None;
@@ -227,7 +218,7 @@ fn seat_card(ui: &mut egui::Ui, props: &Props<'_>, seat: &Seat, width: f32) -> O
         pos2(text_x, middle - 24.0),
         name,
         t::title_font(17.5),
-        t::PRIMARY,
+        t::primary(),
         text_w,
     );
     paint_truncated(
@@ -235,7 +226,7 @@ fn seat_card(ui: &mut egui::Ui, props: &Props<'_>, seat: &Seat, width: f32) -> O
         pos2(text_x, middle + 1.0),
         &seat_activity(seat),
         FontId::proportional(14.0),
-        t::SECONDARY,
+        t::secondary(),
         text_w,
     );
     if response.clicked() && intent.is_none() {
@@ -264,19 +255,19 @@ fn add_card(ui: &mut egui::Ui, props: &Props<'_>, width: f32) -> bool {
     p.rect_filled(
         r.shrink(10.0),
         CornerRadius::same(14),
-        t::SURFACE.lerp_to_gamma(t::HOVER, lift),
+        t::surface().lerp_to_gamma(t::hover_fill(), lift),
     );
     if response.has_focus() {
         p.rect_stroke(
             r,
             CornerRadius::same(t::RADIUS),
-            Stroke::new(2.5_f32, t::ACCENT),
+            Stroke::new(2.5_f32, t::accent()),
             egui::StrokeKind::Outside,
         );
     }
     let c = r.center() - vec2(0.0, 32.0);
     t::paint_raised(p, Rect::from_center_size(c, vec2(56.0, 56.0)), 28.0);
-    let stroke = Stroke::new(2.2_f32, t::ACCENT);
+    let stroke = Stroke::new(2.2_f32, t::accent());
     p.line_segment([c - vec2(9.0, 0.0), c + vec2(9.0, 0.0)], stroke);
     p.line_segment([c - vec2(0.0, 9.0), c + vec2(0.0, 9.0)], stroke);
     p.text(
@@ -284,7 +275,7 @@ fn add_card(ui: &mut egui::Ui, props: &Props<'_>, width: f32) -> bool {
         Align2::CENTER_CENTER,
         "Ajouter une place",
         t::title_font(17.0),
-        t::PRIMARY,
+        t::primary(),
     );
     if let Some(gpu) = props.health.gpu.as_ref().filter(|g| g.vram_total_mb > 0) {
         p.text(
@@ -295,7 +286,7 @@ fn add_card(ui: &mut egui::Ui, props: &Props<'_>, width: f32) -> bool {
                 go(gpu.vram_total_mb.saturating_sub(gpu.vram_used_mb))
             ),
             FontId::proportional(14.0),
-            t::SECONDARY,
+            t::secondary(),
         );
     }
     response.clicked()
@@ -316,7 +307,7 @@ pub fn stat(
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(14.5),
-        t::PRIMARY,
+        t::primary(),
     );
     p.text(
         rect.right_top() + vec2(0.0, 12.0),
@@ -345,15 +336,15 @@ fn percent(
     let (text, text_color, parts) = match value {
         Some(v) => (
             format!("{v} %"),
-            if v >= high { t::WARN } else { t::PRIMARY },
+            if v >= high { t::warn() } else { t::primary() },
             vec![(v as f32 / 100.0, color)],
         ),
-        None => ("Indisponible".into(), t::FAINT, Vec::new()),
+        None => ("Indisponible".into(), t::faint(), Vec::new()),
     };
     let response = stat(ui, label, &text, text_color, &parts);
     if history.len() > 1 {
         response.on_hover_ui(|ui| {
-            ui.label(t::text("Dernières mesures", 12.5, t::SECONDARY));
+            ui.label(t::text("Dernières mesures", 12.5, t::secondary()));
             let (rect, _) = ui.allocate_exact_size(vec2(210.0, 44.0), Sense::hover());
             let samples: Vec<f32> = history.iter().copied().collect();
             t::sparkline(ui.painter(), rect, &samples, color);
@@ -410,7 +401,7 @@ fn computer_panel(ui: &mut egui::Ui, props: &Props<'_>) {
                     go(gpu.vram_used_mb),
                     gpu.vram_total_mb as f64 / 1024.0
                 ),
-                t::PRIMARY,
+                t::primary(),
                 &bars,
             );
             ui.horizontal_wrapped(|ui| {
@@ -418,7 +409,7 @@ fn computer_panel(ui: &mut egui::Ui, props: &Props<'_>) {
                 for (name, used, color) in &parts {
                     let (dot, _) = ui.allocate_exact_size(vec2(9.0, 16.0), Sense::hover());
                     ui.painter().circle_filled(dot.center(), 4.5, *color);
-                    ui.label(t::text(name, 13.0, t::SECONDARY))
+                    ui.label(t::text(name, 13.0, t::secondary()))
                         .on_hover_text(format!("{} Go", go(*used)));
                     ui.add_space(8.0);
                 }
@@ -439,8 +430,8 @@ fn issues_panel(ui: &mut egui::Ui, issues: &[String]) {
                 ui.add_space(6.0);
             }
             let (title, advice) = views::issue(message);
-            ui.label(t::text(title, 14.5, t::WARN).family(t::title_family()));
-            ui.label(t::text(advice, 13.5, t::SECONDARY));
+            ui.label(t::text(title, 14.5, t::warn()).family(t::title_family()));
+            ui.label(t::text(advice, 13.5, t::secondary()));
         }
     });
 }
@@ -470,7 +461,7 @@ fn system_panel(ui: &mut egui::Ui, health: &Health) {
                     go(used),
                     health.system_memory_mb as f64 / 1024.0
                 ),
-                t::PRIMARY,
+                t::primary(),
                 &[(used as f32 / health.system_memory_mb as f32, t::MEMORY)],
             );
         }
@@ -480,22 +471,22 @@ fn system_panel(ui: &mut egui::Ui, health: &Health) {
                 &format!("Disque {}", disk.name.trim_end_matches('\\')),
                 &format!("{:.0} Go libres", disk.free_mb as f64 / 1024.0),
                 if disk.used_percent >= 90 {
-                    t::WARN
+                    t::warn()
                 } else {
-                    t::PRIMARY
+                    t::primary()
                 },
-                &[(disk.used_percent as f32 / 100.0, t::INFO)],
+                &[(disk.used_percent as f32 / 100.0, t::info())],
             );
         }
         if let Some(network) = &health.network {
             ui.horizontal(|ui| {
-                ui.label(t::text("Réseau", 14.5, t::PRIMARY));
+                ui.label(t::text("Réseau", 14.5, t::primary()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
                         t::text(
                             format!("{} envoyés", rate(network.bytes_sent_per_sec)),
                             14.5,
-                            t::PRIMARY,
+                            t::primary(),
                         )
                         .family(t::title_family()),
                     )

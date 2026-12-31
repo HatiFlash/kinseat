@@ -221,7 +221,7 @@ impl Client {
                 t::note(
                     ui,
                     recommended_quality(self.device.screen, &self.settings.codec),
-                    t::SECONDARY,
+                    t::secondary(),
                 );
             },
         );
@@ -288,6 +288,7 @@ impl Client {
             );
         });
         t::tile(ui, Glyph::Eye, t::OTHER, "Interface", "", |ui| {
+            t::switch(ui, "Thème sombre", "", &mut self.settings.dark);
             t::switch(
                 ui,
                 "Réduire les animations",
@@ -388,7 +389,7 @@ impl Client {
                         ],
                     );
                 }
-                t::note(ui, "Ctrl + Alt + Maj, puis :", t::SECONDARY);
+                t::note(ui, "Ctrl + Alt + Maj, puis :", t::secondary());
                 for (keys, name) in STREAM_SHORTCUTS {
                     let key = keys.rsplit(' ').next().unwrap_or(keys);
                     let (rect, _) = ui.allocate_exact_size(
@@ -402,14 +403,14 @@ impl Client {
                         egui::Align2::CENTER_CENTER,
                         key,
                         t::title_font(14.0),
-                        t::PRIMARY,
+                        t::primary(),
                     );
                     ui.painter().text(
                         egui::pos2(cap.right() + 12.0, rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         name,
                         egui::FontId::proportional(14.0),
-                        t::SECONDARY,
+                        t::secondary(),
                     );
                 }
             },
@@ -425,7 +426,7 @@ impl Client {
             "Il est montré au PC hôte quand tu demandes l'accès.",
             |ui| {
                 if self.settings.pseudo.is_empty() {
-                    t::note(ui, "Aucun pseudo pour l'instant.", t::SECONDARY);
+                    t::note(ui, "Aucun pseudo pour l'instant.", t::secondary());
                 } else {
                     ui.horizontal(|ui| {
                         let (rect, _) =
@@ -451,7 +452,7 @@ impl Client {
                     );
                 }
                 if let Some((ok, message)) = &self.form.message {
-                    t::note(ui, message, if *ok { t::OK } else { t::ERR });
+                    t::note(ui, message, if *ok { t::ok() } else { t::err() });
                 }
             },
         );
@@ -473,7 +474,7 @@ impl Client {
                     } else {
                         "Aucun code : le Client s'ouvre directement."
                     },
-                    t::SECONDARY,
+                    t::secondary(),
                 );
                 let current = has_pin.then_some(("Code actuel", &mut self.form.current));
                 arrival::code_frame(
@@ -616,7 +617,7 @@ impl Client {
                         Err(e) => self.notice = Some(format!("Journaux indisponibles : {e}")),
                     }
                 }
-                t::note(ui, "Logiciel libre, licence GPLv3.", t::SECONDARY);
+                t::note(ui, "Logiciel libre, licence GPLv3.", t::secondary());
             },
         );
     }

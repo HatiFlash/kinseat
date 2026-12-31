@@ -58,6 +58,9 @@ pub struct Settings {
     pub device_id: String,
     #[serde(default)]
     pub reduced_motion: bool,
+    /// Thème sombre, choisi dans la barre du haut.
+    #[serde(default)]
+    pub dark: bool,
     /// Chercher une nouvelle version à chaque ouverture.
     pub check_updates: bool,
 }
@@ -113,6 +116,7 @@ impl Default for Settings {
             pin_hash: String::new(),
             device_id: String::new(),
             reduced_motion: false,
+            dark: false,
             check_updates: true,
         }
     }

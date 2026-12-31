@@ -60,19 +60,22 @@ pub fn background(ctx: &egui::Context, player: &str) {
 /// « Réponse / 4 ms » : une valeur dans la bulle d'état.
 fn figure(ui: &egui::Ui, rect: Rect, label: &str, value: &str) {
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(14), t::SURFACE);
+    p.rect_filled(rect, CornerRadius::same(14), t::surface());
     p.text(
         rect.left_top() + vec2(14.0, 20.0),
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(13.5),
-        t::SECONDARY,
+        t::secondary(),
     );
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(value.to_owned(), t::title_font(17.0), t::PRIMARY);
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        value.to_owned(),
+        t::title_font(17.0),
+        t::primary(),
+    );
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 28.0);
     let galley = p.layout_job(job);
-    p.galley(rect.left_top() + vec2(14.0, 34.0), galley, t::PRIMARY);
+    p.galley(rect.left_top() + vec2(14.0, 34.0), galley, t::primary());
 }
 
 /// « 1920×1080 · 60 i/s · … » → image d'un côté, le reste de l'autre.
@@ -104,11 +107,11 @@ fn status_bubble(ui: &mut egui::Ui, props: &Props<'_>) -> Option<Choice> {
         p.galley(pill_rect.center() - pill.size() * 0.5, pill, Color32::WHITE);
         let room = pill_rect.left() - rect.left() - 66.0;
         for (text, font, color, y) in [
-            (props.player, t::title_font(17.0), t::PRIMARY, 0.0),
+            (props.player, t::title_font(17.0), t::primary(), 0.0),
             (
                 props.computer,
                 FontId::proportional(14.0),
-                t::SECONDARY,
+                t::secondary(),
                 24.0,
             ),
         ] {
@@ -138,7 +141,7 @@ fn status_bubble(ui: &mut egui::Ui, props: &Props<'_>) -> Option<Choice> {
             image,
         );
         if !rest.is_empty() {
-            ui.label(t::text(rest, 13.5, t::SECONDARY));
+            ui.label(t::text(rest, 13.5, t::secondary()));
         }
         for (color, message) in props.messages {
             ui.label(t::text(message, 14.0, *color));
@@ -164,24 +167,24 @@ fn status_bubble(ui: &mut egui::Ui, props: &Props<'_>) -> Option<Choice> {
 fn game_chip(ui: &mut egui::Ui, name: &str, selected: bool) -> bool {
     let galley = ui
         .painter()
-        .layout_no_wrap(name.to_owned(), t::title_font(14.0), t::PRIMARY);
+        .layout_no_wrap(name.to_owned(), t::title_font(14.0), t::primary());
     let (rect, response) =
         ui.allocate_exact_size(vec2(galley.size().x + 32.0, 36.0), Sense::click());
     let start = t::press_start(ui);
     let hover = t::fade(ui.ctx(), response.id.with("survol"), response.hovered());
     let lit = if selected { 1.0 } else { hover * 0.5 };
-    let fill = t::alpha(Color32::WHITE, (196.0 + 59.0 * lit) as u8);
+    let fill = t::alpha(t::glow(), (196.0 + 59.0 * lit) as u8);
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(18), fill);
     if selected || response.has_focus() {
         p.rect_stroke(
             rect,
             CornerRadius::same(18),
-            Stroke::new(2.0_f32, t::ACCENT),
+            Stroke::new(2.0_f32, t::accent()),
             StrokeKind::Outside,
         );
     }
-    p.galley(rect.center() - galley.size() * 0.5, galley, t::PRIMARY);
+    p.galley(rect.center() - galley.size() * 0.5, galley, t::primary());
     t::press_end(ui, start, &response);
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
