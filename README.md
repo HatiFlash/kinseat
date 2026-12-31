@@ -4,17 +4,18 @@
 
 Kinseat transforme un PC Windows puissant en console partagée pour la famille ou la maison : chaque joueur reçoit sa propre **place**, c'est-à-dire une session Windows à lui, avec son écran virtuel, son son, sa manette et ses jeux. Il y joue depuis un autre appareil (PC portable, mini-PC Windows x64/ARM64, Linux ou Mac) grâce au streaming, pendant que la personne assise devant le PC continue de l'utiliser normalement.
 
-> Version du code : **0.3.28** (places masquées à l'écran d'accueil de Windows, réparation après une mise à jour de Windows). Les installateurs publiés sont sur la page des [versions (Releases)](https://github.com/HatiFlash/kinseat/releases). Kinseat est testé sur un laboratoire de machines virtuelles et sur un vrai PC familial ; les limites connues sont listées dans chaque note de version (voir [docs/release-notes/0.3.28.md](docs/release-notes/0.3.28.md)).
+> Version actuelle : **0.3.28** (nouvelle interface, thèmes clair et sombre). Les installateurs sont sur la page des [versions (Releases)](https://github.com/HatiFlash/kinseat/releases). Kinseat est testé sur un laboratoire de machines virtuelles et sur un vrai PC familial ; les limites connues sont dans chaque note de version (voir [docs/release-notes/0.3.28.md](docs/release-notes/0.3.28.md)).
 
-![Vue d'ensemble : console de contrôle des places et inspecteur en direct](docs/images/0.3.25/host-overview-1280x800.png)
-*Kinseat Hôte : mini-dock d'icônes, vue d'ensemble avec inspecteur en direct et courbes CPU, GPU et encodeur. (Captures prises en mode démonstration, données fictives.)*
+![Kinseat Hôte : les places et l'état du PC](docs/images/0.3.28/host-overview.jpg)
+![Le même écran en thème sombre](docs/images/0.3.28/host-overview-sombre.jpg)
+*Kinseat Hôte, en thème clair et en thème sombre : une carte par place, les ressources du PC à droite. (Captures prises en mode démonstration, données fictives.)*
 
 ---
 
 ## Ce que fait Kinseat
 
 - **Plusieurs joueurs sur un seul PC** : plusieurs places simultanées, chacune dans sa propre session Windows, en parallèle de la console de l'hôte.
-- **Rien à configurer pour le joueur** : il installe *Kinseat Client* (Windows x64, Windows ARM64, Linux ou macOS), trouve le PC automatiquement sur le réseau local via le radar animé, demande l'accès et joue.
+- **Rien à configurer pour le joueur** : il installe *Kinseat Client* (Windows x64, Windows ARM64, Linux ou macOS), trouve le PC automatiquement sur le réseau local, demande l'accès et joue.
 - **L'hôte garde la main** : il accepte ou refuse les demandes d'accès, crée les membres et leurs places en un clic, choisit les jeux autorisés joueur par joueur, surveille les ressources et peut fermer une session avec préavis.
 - **Isolation complète de chaque joueur** :
   - **manettes** : chaque manette va uniquement à la session de son joueur (ViGEmBus + HidHide), pas aux autres ni à la console ;
@@ -22,8 +23,9 @@ Kinseat transforme un PC Windows puissant en console partagée pour la famille o
   - **bureau** : le joueur ne voit que les jeux qu'on lui a autorisés ;
   - **sécurité des places** : un compte de place géré par Kinseat ne peut ouvrir ni les Paramètres, ni le Panneau de configuration, ni regedit, ni les réglages réseau, ni les outils système, ni arrêter le PC par les menus (en 0.3.22 : durcissement réversible des droits d'arrêt machine et relocalisation des 4 raccourcis publics Kinseat/HidHide vers une sauvegarde administrateur, restaurés à la désinstallation — qualification finale en attente ; le Gestionnaire des tâches reste permis pour fermer un jeu figé) — voir [docs/kinseat/securite-places.md](docs/kinseat/securite-places.md) ;
   - **Steam** : prise en charge d'une instance Steam isolée par joueur (`Kinseat.SteamLauncher` / `Kinseat.SteamHook`).
-- **Bibliothèque de jeux centralisée** : détection automatique de Steam, Epic, GOG, EA, Ubisoft, ou ajout manuel repliable d'un exécutable, avec autorisation joueur par joueur et copie initiale optionnelle de la sauvegarde hôte.
+- **Bibliothèque de jeux centralisée** : détection automatique de Steam, Epic, GOG, EA, Ubisoft, des émulateurs, des navigateurs et de la bureautique, ou ajout manuel d'un programme, avec autorisation joueur par joueur et copie initiale optionnelle de la sauvegarde hôte.
 - **Ressources maîtrisées** : processeur, carte graphique, mémoire vidéo (VRAM), encodeur (NVENC/AMF) et RAM sont surveillés en continu avec barres de progression et alertes contextuelles ; un profil graphique et un budget VRAM sont proposés dès la création d'une place.
+- **Clair ou sombre** : un bouton dans la barre du haut change de thème, dans l'Hôte et dans le Client.
 
 ## Comment ça marche
 
@@ -42,48 +44,54 @@ PC hôte (Kinseat Hôte — Windows x64)
 
 ### 1. Le joueur trouve le PC et demande l'accès
 
-![Client : découverte des PC du réseau local](docs/images/0.3.25/client-screen1-1280x800.png)
-*Le radar de découverte du Client repère les PC Kinseat du réseau local ; le joueur demande l'accès.*
+![Client : recherche du PC sur le réseau local](docs/images/0.3.28/client-search.jpg)
+*Le Client trouve le PC Kinseat du réseau local ; le joueur demande l'accès.*
 
-![Client : demande d'accès en attente de validation sur le PC hôte](docs/images/0.3.25/client-screen5-1280x800.png)
-*La demande reste en attente tant que l'hôte ne l'a pas validée.*
+![Client : demande en attente de réponse](docs/images/0.3.28/client-waiting.jpg)
+*La demande reste en attente tant que l'hôte ne l'a pas acceptée.*
 
 ### 2. L'hôte reçoit la demande et attribue une place
 
-![Demande d'accès d'un appareil : choix de la place et du profil graphique](docs/images/0.3.25/host-join-1280x800.png)
-*Membre existant ou nouveau membre, profil graphique (Éco / Équilibré / Qualité / Personnalisé) et budget VRAM projeté. L'accès n'est accordé que par un clic explicite sur « Accepter » : la touche Entrée ne suffit pas.*
+![Hôte : demande d'accès d'un appareil](docs/images/0.3.28/host-join.jpg)
+*L'accès n'est accordé que par un clic explicite sur « Accepter » : la touche Entrée ne suffit pas.*
 
-### 3. L'hôte choisit les jeux autorisés
+### 3. L'hôte choisit les jeux de chaque joueur
 
-![Bibliothèque : jeux partagés et joueurs autorisés](docs/images/0.3.25/host-library-1280x800.png)
-*La bibliothèque : un interrupteur par jeu et des pastilles pour les joueurs autorisés.*
+![Hôte : l'écran d'applications d'un joueur](docs/images/0.3.28/host-library.jpg)
+*Comme un écran de téléphone : un clic ajoute ou retire un jeu, un émulateur, un navigateur ou une application.*
 
-Le joueur choisit ensuite son profil avec un pavé PIN :
+### 4. Le joueur joue
 
-![Client : choix du joueur et code PIN](docs/images/0.3.25/client-screen4-1280x800.png)
-*Choix du profil et saisie du code PIN.*
+![Client : code PIN](docs/images/0.3.28/client-pin.jpg)
+*Le code PIN du joueur, facultatif.*
 
-Le joueur est ensuite appairé et lance sa session depuis le Client. Pendant le jeu, **Alt+K** ouvre un menu latéral harmonisé par-dessus le flux : statistiques en grille compacte, libérer la souris, plein écran ou fenêtré, coller le presse-papiers, réduire, quitter le flux.
+![Client : accueil en thème sombre](docs/images/0.3.28/client-home-sombre.jpg)
+*L'accueil du Client, en thème sombre.*
 
-![Client : menu en jeu (Alt+K)](docs/images/0.3.25/client-stream-menu-1280x800.png)
-*Le tiroir Alt+K redessiné, affiché par-dessus le flux.*
+![Client : menu en jeu](docs/images/0.3.28/client-menu.jpg)
+*Pendant le jeu, **Alt+K** ouvre ce menu par-dessus le flux : statistiques, libérer la souris, plein écran, coller le presse-papiers, réduire, quitter.*
 
 ## Les autres pages de Kinseat Hôte
 
-### Places
+### Une place
 
-![Places](docs/images/0.3.25/host-seats-1280x800.png)
-*Liste des places adaptée à la largeur de la fenêtre : état, activité, affichage et session. Le préavis de fin s'affiche sous la place concernée et s'annule en un clic. Les 5 dernières fins de session restent visibles, avec un bouton « Effacer l'historique ».*
+![Hôte : page d'une place](docs/images/0.3.28/host-seats.jpg)
+*Voir l'écran, prévenir le joueur avant la fin de sa session, régler l'image ou le démarrage.*
 
 ### Membres
 
-![Membres](docs/images/0.3.25/host-members-1280x800.png)
-*Chaque membre affiche l'état de sa place, sa résolution et l'appareil associé ; un membre sans place se voit proposer « Créer sa place ».*
+![Hôte : membres](docs/images/0.3.28/host-members.jpg)
+*Un membre sans place se voit proposer « Créer sa place ».*
+
+### Appareils
+
+![Hôte : appareils associés](docs/images/0.3.28/host-devices.jpg)
+*Les appareils reconnus pour chaque place, et l'association avec un code.*
 
 ### Paramètres
 
-![Paramètres](docs/images/0.3.25/host-settings-1280x800.png)
-*Mise à jour de Kinseat et ouverture au démarrage de Windows, fréquence d'image commune, réserve de mémoire vidéo du poste principal sur une ligne (« Appliquer » ne s'active que si la valeur change), profil graphique par défaut et confort. Une ombre en haut ou en bas signale le contenu à faire défiler sur les petits écrans.*
+![Hôte : paramètres](docs/images/0.3.28/host-settings.jpg)
+*Mises à jour, ouverture avec Windows, thème, fluidité, mémoire vidéo gardée pour l'hôte, allumage à distance.*
 
 Dans toutes les fenêtres de dialogue, **Échap** annule et **Entrée** valide l'action principale (jamais une action destructrice comme Supprimer ou Retirer, ni l'acceptation d'une demande d'accès).
 
@@ -120,7 +128,7 @@ En cas de problème, les journaux à joindre sont décrits dans [docs/kinseat/jo
 
 ## Limites connues
 
-- Version 0.3.23 : captures de ce README prises en mode démonstration (données fictives).
+- Les captures de ce README sont prises en mode démonstration (données fictives).
 - Version 0.3.22 : un compte ajouté comme place sans avoir été créé par Kinseat n'est pas protégé ; une place disposant d'attributions LSA directes ou membre de groupes privilégiés (`Administrators`, `Backup Operators`) reste non protégée (signalée en avertissement) ; un compte Microsoft, Entra ID ou domaine non encore connu sur la machine n'obtient le droit d'arrêt qu'après sa première connexion (≤ 60 s).
 - Le partage de la carte graphique ne garantit pas une réservation stricte de mémoire vidéo par joueur : Kinseat surveille et prévient, il ne promet pas que tous les jeux lourds tourneront en même temps.
 - Les jeux à anti-triche noyau ou à DRM strict peuvent refuser de tourner dans une session secondaire.
