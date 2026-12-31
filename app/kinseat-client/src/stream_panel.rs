@@ -14,7 +14,7 @@ struct Snapshot {
     name: String,
     host: String,
     elapsed: String,
-    profile: String,
+    profile: Vec<(&'static str, String)>,
     latency: Option<String>,
     controllers: Option<String>,
     reduced_motion: bool,
@@ -65,217 +65,201 @@ fn drawer_progress(ctx: &egui::Context, open: bool, reduced: bool) -> f32 {
 }
 
 const DRAWER_W: f32 = 340.0;
-const DRAWER_MARGIN: f32 = 12.0;
-const DRAWER_INNER_W: f32 = DRAWER_W - DRAWER_MARGIN * 2.0;
+const GAP: f32 = 12.0;
 
-fn fact(ui: &mut egui::Ui, label: &str, value: &str, width: f32, height: f32) {
-    let display = if value.is_empty() { "—" } else { value };
-    let pad = 10.0;
-    let inner_w = (width - pad * 2.0).max(0.0);
-    let inner_h = (height - pad * 2.0).max(0.0);
-    let frame = egui::Frame::new()
-        .fill(t::SURFACE)
-        .stroke(egui::Stroke::new(1.0_f32, t::BORDER))
-        .corner_radius(10)
-        .inner_margin(pad)
-        .show(ui, |ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(inner_w, inner_h),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    ui.set_min_size(egui::vec2(inner_w, inner_h));
-                    ui.set_max_size(egui::vec2(inner_w, inner_h));
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.add(egui::Label::new(t::text(label, 10.0, t::FAINT)).truncate());
-                    ui.add(egui::Label::new(t::mono(display, 11.0, t::PRIMARY)).truncate());
-                },
-            );
-        });
-    if !value.is_empty() {
-        frame.response.on_hover_text(value);
-    }
+/// « Nom / valeur » dans une petite bulle avec son pictogramme.
+fn figure(ui: &mut egui::Ui, kind: t::Glyph, color: Color32, label: &str, value: &str, unit: &str) {
+    let width = (ui.available_width() - GAP) * 0.5;
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(width.max(150.0), 96.0), egui::Sense::hover());
+    let p = ui.painter();
+    t::paint_bubble(p, rect, 20, 0.0);
+    let badge =
+        egui::Rect::from_min_size(rect.min + egui::vec2(14.0, 14.0), egui::Vec2::splat(28.0));
+    t::glyph_badge(p, badge, kind, color);
+    p.text(
+        egui::pos2(badge.right() + 10.0, badge.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(14.0),
+        t::SECONDARY,
+    );
+    let number = p.text(
+        rect.left_bottom() + egui::vec2(15.0, -12.0),
+        egui::Align2::LEFT_BOTTOM,
+        value,
+        t::title_font(24.0),
+        t::PRIMARY,
+    );
+    p.text(
+        number.right_bottom() + egui::vec2(6.0, -4.0),
+        egui::Align2::LEFT_BOTTOM,
+        unit,
+        egui::FontId::proportional(13.5),
+        t::SECONDARY,
+    );
 }
 
-/// Tiroir complet : corps défilant + pied fixé en bas, sur `inner_height` points.
+/// Bouton rond avec son nom dessous.
+fn round_action(ui: &mut egui::Ui, width: f32, kind: t::Glyph, label: &str, hint: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 80.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let circle = egui::Rect::from_center_size(
+        rect.center_top() + egui::vec2(0.0, 28.0),
+        egui::Vec2::splat(52.0),
+    );
+    let p = ui.painter();
+    t::paint_raised(p, circle, 26.0);
+    if response.hovered() || response.has_focus() {
+        p.circle_filled(circle.center(), 26.0, t::ACCENT_SOFT);
+    }
+    t::glyph(p, circle.shrink(15.0), kind, t::PRIMARY);
+    p.text(
+        rect.center_bottom() - egui::vec2(0.0, 2.0),
+        egui::Align2::CENTER_BOTTOM,
+        label,
+        egui::FontId::proportional(12.5),
+        t::PRIMARY,
+    );
+    response
+        .on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// Menu en jeu : des bulles posées sur l'image, sans panneau derrière.
 fn draw(
     ui: &mut egui::Ui,
     snapshot: &Snapshot,
     actions: &std::sync::mpsc::Sender<stream_menu::Action>,
-    inner_height: f32,
+    height: f32,
 ) {
-    let footer = if snapshot.state.confirm_quit {
-        150.0
-    } else {
-        90.0
-    };
-    ui.set_min_width(DRAWER_INNER_W);
-    ui.set_max_width(DRAWER_INNER_W);
-    ui.set_min_height(inner_height);
-    ui.set_max_height(inner_height);
-    let content_w = ui.available_width();
-    let body = (inner_height - footer).max(120.0);
+    ui.set_width(DRAWER_W);
     egui::ScrollArea::vertical()
-        .id_salt("stream-drawer-body")
-        .max_height(body)
-        .min_scrolled_height(body)
-        .auto_shrink([false, false])
+        .id_salt("stream-drawer")
+        .max_height(height)
+        .min_scrolled_height(height)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(ui, |ui| {
-            ui.set_min_width(content_w);
-            ui.set_max_width(content_w);
-            draw_body(ui, snapshot, actions, content_w);
-        });
-    ui.add_space(8.0);
-    draw_footer(ui, snapshot, actions, content_w);
-}
-
-fn draw_body(
-    ui: &mut egui::Ui,
-    snapshot: &Snapshot,
-    actions: &std::sync::mpsc::Sender<stream_menu::Action>,
-    content_w: f32,
-) {
-    ui.allocate_ui_with_layout(
-        egui::vec2(content_w, 28.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
-            t::emblem(ui.painter(), rect);
-            ui.label(t::title("Kinseat · Session", 16.0));
-            if let Some(latency) = &snapshot.latency {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    egui::Frame::new()
-                        .fill(t::OK_SOFT)
-                        .corner_radius(12)
-                        .inner_margin(egui::Margin::symmetric(8, 3))
-                        .show(ui, |ui| {
-                            ui.label(t::mono(latency, 10.0, t::OK));
-                        });
+            // Marge intérieure : l'ombre des bulles n'est pas coupée par la zone défilante.
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_width(DRAWER_W - 20.0);
+                    ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+                    draw_bubbles(ui, snapshot, actions);
                 });
-            }
-        },
-    );
-    ui.add_space(14.0);
-    let gap = 8.0;
-    let tile_w = (content_w - gap) / 2.0;
-    let tile_h = 56.0;
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        fact(ui, "Place", snapshot.name.as_str(), tile_w, tile_h);
-        fact(ui, "PC hôte", snapshot.host.as_str(), tile_w, tile_h);
-    });
-    ui.add_space(gap);
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        fact(ui, "Durée", snapshot.elapsed.as_str(), tile_w, tile_h);
-        fact(ui, "Profil", snapshot.profile.as_str(), tile_w, tile_h);
-    });
-    ui.add_space(gap);
-    if let Some(controllers) = &snapshot.controllers {
-        fact(ui, "Manettes", controllers, content_w, 54.0);
-        ui.add_space(12.0);
-    } else {
-        ui.add_space(4.0);
-    }
-    ui.label(t::text("ACTIONS RAPIDES", 10.0, t::FAINT));
-    ui.add_space(6.0);
-    for (title, key) in [
-        ("Afficher les statistiques", b'S'),
-        ("Libérer la souris", b'Z'),
-        ("Plein écran / fenêtré", b'X'),
-        ("Coller le presse-papiers", b'V'),
-        ("Réduire", b'D'),
-    ] {
-        // Les libellés reflètent exactement les combinaisons injectées par send_shortcut.
-        let shortcut = STREAM_SHORTCUTS
-            .iter()
-            .find(|(keys, _)| keys.ends_with(key as char))
-            .map_or("", |(keys, _)| *keys);
-        let row_inner_w = (content_w - 20.0).max(0.0);
-        let frame = egui::Frame::new()
-            .fill(t::SURFACE)
-            .stroke(egui::Stroke::new(1.0_f32, t::BORDER))
-            .corner_radius(10)
-            .inner_margin(egui::Margin::symmetric(10, 8))
-            .show(ui, |ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(row_inner_w, 18.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.label(t::text(title, 12.0, t::PRIMARY));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(t::mono(shortcut, 10.0, t::FAINT));
-                        });
-                    },
-                );
-            });
-        if ui
-            .interact(frame.response.rect, ui.id().with(key), egui::Sense::click())
-            .clicked()
-        {
-            let _ = actions.send(stream_menu::Action::Key(key));
-        }
-        ui.add_space(4.0);
-    }
-    if ui
-        .add_sized(
-            [content_w, 28.0],
-            egui::Button::new(t::text("Raccourcis clavier", 11.0, t::SECONDARY)),
-        )
-        .clicked()
-    {
-        let _ = actions.send(stream_menu::Action::Shortcuts);
-    }
-    if snapshot.state.shortcuts {
-        for (keys, name) in STREAM_SHORTCUTS {
-            ui.label(t::mono(format!("{keys}  {name}"), 10.0, t::SECONDARY));
-        }
-    }
+        });
 }
 
-fn draw_footer(
+fn draw_bubbles(
     ui: &mut egui::Ui,
     snapshot: &Snapshot,
     actions: &std::sync::mpsc::Sender<stream_menu::Action>,
-    inner_w: f32,
 ) {
-    if ui
-        .add_sized(
-            [inner_w, 38.0],
-            egui::Button::new(t::text("Reprendre le jeu (Alt+K)", 13.0, t::ON_ACCENT))
-                .fill(t::ACCENT)
-                .corner_radius(10),
+    let send = |action| {
+        let _ = actions.send(action);
+    };
+    t::bubble().inner_margin(16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(42.0), egui::Sense::hover());
+            t::avatar(
+                ui.painter(),
+                rect.center(),
+                21.0,
+                &snapshot.name,
+                t::AvatarState::Idle,
+            );
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.add(egui::Label::new(t::title(&snapshot.name, 17.0)).truncate());
+                ui.add(egui::Label::new(t::text(&snapshot.host, 13.0, t::SECONDARY)).truncate());
+            });
+        });
+        ui.add_space(4.0);
+        let width = ui.available_width();
+        if t::button(
+            ui,
+            "Reprendre le jeu",
+            t::Look::Primary,
+            width,
+            44.0,
+            t::title_font(15.5),
         )
         .clicked()
-    {
-        let _ = actions.send(stream_menu::Action::Resume);
-    }
-    ui.add_space(6.0);
-    let quit = |ui: &mut egui::Ui, text: &str, action| {
-        if ui
-            .add_sized(
-                [inner_w, 36.0],
-                egui::Button::new(t::text(text, 12.0, t::ERR))
-                    .fill(t::ERR_SOFT)
-                    .stroke(egui::Stroke::new(1.0_f32, t::ERR.gamma_multiply(0.35)))
-                    .corner_radius(10),
-            )
-            .clicked()
         {
-            let _ = actions.send(action);
+            send(stream_menu::Action::Resume);
         }
-    };
-    if snapshot.state.confirm_quit {
-        ui.label(t::text("Quitter ce flux ?", 12.0, t::ERR));
-        quit(ui, "Confirmer la sortie", stream_menu::Action::Quit);
-        if ui
-            .add_sized([inner_w, 30.0], egui::Button::new("Annuler"))
-            .clicked()
-        {
-            let _ = actions.send(stream_menu::Action::CancelQuit);
+    });
+    ui.horizontal(|ui| {
+        let (value, unit) = snapshot
+            .latency
+            .as_deref()
+            .and_then(|l| l.split_once(' '))
+            .unwrap_or(("…", ""));
+        figure(ui, t::Glyph::Bolt, t::ENCODER, "Réponse", value, unit);
+        figure(
+            ui,
+            t::Glyph::Clock,
+            t::MEMORY,
+            "Durée",
+            &snapshot.elapsed,
+            "",
+        );
+    });
+    t::bubble().inner_margin(16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for (label, value) in &snapshot.profile {
+            t::fact(ui, label, value);
         }
-    } else {
-        quit(ui, "Quitter le flux", stream_menu::Action::ConfirmQuit);
-    }
+        if let Some(controllers) = &snapshot.controllers {
+            t::fact(ui, "Manettes", controllers);
+        }
+    });
+    t::bubble().inner_margin(14).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, 10.0);
+        let width = (ui.available_width() / 5.0).floor();
+        ui.horizontal(|ui| {
+            for (kind, label, key) in [
+                (t::Glyph::Stats, "Stats", b'S'),
+                (t::Glyph::Mouse, "Souris", b'Z'),
+                (t::Glyph::Expand, "Écran", b'X'),
+                (t::Glyph::Clipboard, "Coller", b'V'),
+                (t::Glyph::Minimize, "Réduire", b'D'),
+            ] {
+                // Les infobulles reprennent les combinaisons injectées par send_shortcut.
+                let hint = STREAM_SHORTCUTS
+                    .iter()
+                    .find(|(keys, _)| keys.ends_with(key as char))
+                    .map_or_else(String::new, |(keys, name)| format!("{name}\n{keys}"));
+                if round_action(ui, width, kind, label, &hint) {
+                    send(stream_menu::Action::Key(key));
+                }
+            }
+        });
+    });
+    t::bubble().inner_margin(14).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let width = ui.available_width();
+        let font = t::title_font(14.5);
+        if snapshot.state.confirm_quit {
+            ui.label(t::text("Quitter la partie ?", 14.5, t::PRIMARY));
+            ui.horizontal(|ui| {
+                let half = (width - GAP) * 0.5;
+                if t::button(ui, "Rester", t::Look::Plain, half, 42.0, font.clone()).clicked() {
+                    send(stream_menu::Action::CancelQuit);
+                }
+                if t::button(ui, "Quitter", t::Look::Danger, half, 42.0, font).clicked() {
+                    send(stream_menu::Action::Quit);
+                }
+            });
+        } else if t::button(ui, "Quitter la partie", t::Look::Danger, width, 42.0, font).clicked() {
+            send(stream_menu::Action::ConfirmQuit);
+        }
+    });
 }
 
 impl Client {
@@ -329,7 +313,7 @@ impl Client {
     }
     fn snapshot(&self) -> Snapshot {
         let (name, host) = if self.demo {
-            ("Place démo".into(), "192.0.2.10:48100 (démo)".into())
+            ("Yanis".into(), "PC du salon".into())
         } else {
             self.selected
                 .as_ref()
@@ -340,25 +324,19 @@ impl Client {
             name,
             host,
             elapsed: if self.demo {
-                format!(
-                    "{} (démo)",
-                    stream_menu::duration(
-                        self.stream_started
-                            .map_or(Duration::ZERO, |start| start.elapsed())
-                    )
+                stream_menu::duration(
+                    self.stream_started
+                        .map_or(Duration::ZERO, |start| start.elapsed()),
                 )
+                .to_string()
             } else {
                 self.stream_started
                     .map(|start| stream_menu::duration(start.elapsed()))
                     .unwrap_or_default()
             },
-            profile: if self.demo {
-                "1920×1080 · 60 i/s · 40 Mb/s · HEVC · Fenêtré sans bordure (démo)".into()
-            } else {
-                stream_menu::profile(&self.settings)
-            },
+            profile: stream_menu::profile(&self.settings),
             latency: if self.demo {
-                Some("18 ms (démo)".into())
+                Some("4 ms".into())
             } else if self.latency_samples.is_empty() {
                 None
             } else {
@@ -367,7 +345,7 @@ impl Client {
                 ))
             },
             controllers: if self.demo {
-                Some("1 manette (démo)".into())
+                Some("1 connectée".into())
             } else {
                 None
             },
@@ -423,7 +401,6 @@ impl Client {
         while let Ok(action) = self.panel_rx.try_recv() {
             match action {
                 stream_menu::Action::Resume => self.close_panel(),
-                stream_menu::Action::Shortcuts => self.panel.shortcuts = !self.panel.shortcuts,
                 stream_menu::Action::ConfirmQuit => self.panel.confirm_quit = true,
                 stream_menu::Action::CancelQuit => self.panel.confirm_quit = false,
                 stream_menu::Action::Key(key) => {
@@ -477,14 +454,7 @@ impl Client {
                     screen.top() + 12.0,
                 ))
                 .show(ctx, |ui| {
-                    egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(20, 22, 28, 240))
-                        .stroke(egui::Stroke::new(1.0_f32, t::BORDER_STRONG))
-                        .corner_radius(16)
-                        .inner_margin(12.0)
-                        .show(ui, |ui| {
-                            draw(ui, &snapshot, &tx, screen.height() - 48.0);
-                        });
+                    draw(ui, &snapshot, &tx, screen.height() - 48.0);
                 });
             return;
         }
@@ -519,14 +489,7 @@ impl Client {
                             egui::Area::new(egui::Id::new("stream-drawer"))
                                 .fixed_pos(egui::pos2(12.0 + (1.0 - progress) * 340.0, 12.0))
                                 .show(child, |ui| {
-                                    egui::Frame::new()
-                                        .fill(Color32::from_rgba_unmultiplied(20, 22, 28, 240))
-                                        .stroke(egui::Stroke::new(1.0_f32, t::BORDER_STRONG))
-                                        .corner_radius(16)
-                                        .inner_margin(12.0)
-                                        .show(ui, |ui| {
-                                            draw(ui, &snapshot, &tx, height - 48.0);
-                                        });
+                                    draw(ui, &snapshot, &tx, height - 48.0);
                                 });
                             let _ = ui;
                         });

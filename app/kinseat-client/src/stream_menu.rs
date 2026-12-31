@@ -4,7 +4,6 @@ use std::time::Duration;
 
 pub enum Action {
     Resume,
-    Shortcuts,
     ConfirmQuit,
     CancelQuit,
     Key(u8),
@@ -27,7 +26,6 @@ pub const SHORTCUTS: [&str; 3] = ["Alt+K", "Ctrl+Alt+Maj+K", "Désactivé"];
 pub struct Panel {
     pub open: bool,
     pub confirm_quit: bool,
-    pub shortcuts: bool,
 }
 impl Panel {
     // L'ouverture au clavier n'existe que sur Windows ; les tests valident l'état ailleurs.
@@ -35,12 +33,10 @@ impl Panel {
     pub fn toggle(&mut self) {
         self.open = !self.open;
         self.confirm_quit = false;
-        self.shortcuts = false;
     }
     pub fn close(&mut self) {
         self.open = false;
         self.confirm_quit = false;
-        self.shortcuts = false;
     }
 }
 
@@ -146,19 +142,21 @@ pub fn latency(samples: &[u32]) -> String {
     sorted.sort_unstable();
     format!("{} ms", sorted[sorted.len() / 2])
 }
-pub fn profile(settings: &Settings) -> String {
-    format!(
-        "{} · {} i/s · {} · {} · {}",
-        settings.resolution,
-        settings.fps,
-        if settings.automatic_bitrate {
-            "débit automatique".into()
-        } else {
-            format!("{} Mb/s", settings.bitrate)
-        },
-        settings.codec,
-        settings.display_mode
-    )
+pub fn profile(settings: &Settings) -> Vec<(&'static str, String)> {
+    vec![
+        ("Image", settings.resolution.clone()),
+        ("Images par seconde", settings.fps.clone()),
+        (
+            "Débit",
+            if settings.automatic_bitrate {
+                "Automatique".into()
+            } else {
+                format!("{} Mb/s", settings.bitrate)
+            },
+        ),
+        ("Codec", settings.codec.clone()),
+        ("Fenêtre", settings.display_mode.clone()),
+    ]
 }
 
 #[cfg(test)]
@@ -176,7 +174,6 @@ mod tests {
         let mut p = Panel::default();
         p.toggle();
         p.confirm_quit = true;
-        p.shortcuts = true;
         p.toggle();
         assert_eq!(p, Panel::default());
     }
@@ -279,6 +276,6 @@ mod tests {
         assert_eq!(display_mode(&s), "fullscreen");
         s.display_mode = "Fenêtré".into();
         assert_eq!(display_mode(&s), "windowed");
-        assert!(profile(&s).contains("débit automatique"));
+        assert!(profile(&s).contains(&("Débit", "Automatique".to_owned())));
     }
 }

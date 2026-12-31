@@ -343,56 +343,31 @@ impl Panel {
                     460.0,
                     reduced,
                     |ui, close_req| {
-                        ui.label(theme::title("Demande d'accès", 18.0));
+                        ui.label(theme::title("Demande d'accès", 20.0));
                         ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            let (av_rect, _) = ui
-                                .allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
-                            theme::avatar(
-                                ui.painter(),
-                                av_rect.center(),
-                                16.0,
-                                &request.pseudo,
-                                theme::AvatarState::Idle,
-                            );
-                            ui.vertical(|ui| {
-                                ui.label(theme::text(
-                                    format!("{} demande à rejoindre ce PC", request.pseudo),
-                                    14.5,
-                                    theme::PRIMARY,
-                                ));
-                                ui.horizontal(|ui| {
-                                    ui.label(theme::text(&request.device, 12.5, theme::SECONDARY));
-                                    ui.label(theme::mono(&request.address, 12.5, theme::FAINT));
-                                });
-                            });
-                        });
+                        crate::dialog::person_line(
+                            ui,
+                            &request.pseudo,
+                            &format!("{} veut rejoindre ce PC", request.pseudo),
+                            &format!("{}, {}", request.device, request.address),
+                        );
                         ui.add_space(12.0);
                         if ready.is_empty() {
-                            ui.label(theme::text(
-                                "Créez ou démarrez d'abord une place",
-                                14.0,
+                            theme::note(
+                                ui,
+                                "Aucune place n'est démarrée. Crée-en une pour lui, ou démarre la sienne.",
                                 theme::WARN,
-                            ));
+                            );
                         } else {
-                            ui.label(theme::text("Place", 13.0, theme::SECONDARY));
-                            let selected = choice
+                            theme::caption(ui, "Sur quelle place ?");
+                            let names: Vec<&str> = ready.iter().map(|s| seat_label(s)).collect();
+                            let current = choice
                                 .as_ref()
                                 .and_then(|id| ready.iter().find(|s| &s.id == id))
-                                .map(|s| seat_label(s).to_owned())
-                                .unwrap_or_default();
-                            egui::ComboBox::from_id_salt("join-seat")
-                                .selected_text(selected)
-                                .width(340.0)
-                                .show_ui(ui, |ui| {
-                                    for seat in &ready {
-                                        ui.selectable_value(
-                                            &mut choice,
-                                            Some(seat.id.clone()),
-                                            seat_label(seat),
-                                        );
-                                    }
-                                });
+                                .map_or("", |s| seat_label(s));
+                            if let Some(index) = crate::dialog::people(ui, &names, current) {
+                                choice = Some(ready[index].id.clone());
+                            }
                             if let Some(id) = &choice {
                                 if previous_seat != *id {
                                     let profile = ready
@@ -404,7 +379,7 @@ impl Panel {
                                 }
                                 ui.add_space(8.0);
                                 crate::graphics::selector(ui, "join-graphics", &mut graphics);
-                                crate::graphics::gauge(ui, budget, &graphics, reduced);
+                                crate::graphics::gauge(ui, budget, &graphics);
                             }
                         }
                         if let Some(error) = self.errors.get(&request.id) {
@@ -420,95 +395,58 @@ impl Panel {
                             ));
                         }
                         ui.add_space(14.0);
-                        ui.horizontal_wrapped(|ui| {
-                            if let Some(seat_id) = choice.clone().filter(|_| !ready.is_empty()) {
-                                if ui
-                                    .add(
-                                        egui::Button::new(theme::text(
-                                            "Accepter",
-                                            13.5,
-                                            theme::ON_ACCENT,
-                                        ))
-                                        .fill(theme::ACCENT)
-                                        .corner_radius(egui::CornerRadius::same(8)),
-                                    )
-                                    .clicked()
-                                {
-                                    actions.push(Action::Accept {
+                        let row = egui::vec2(ui.available_width(), 40.0);
+                        ui.allocate_ui_with_layout(
+                            row,
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                let seat = choice.clone().filter(|_| !ready.is_empty());
+                                if let Some(seat_id) = &seat {
+                                    if theme::small_button(ui, "Accepter", theme::Look::Primary)
+                                        .clicked()
+                                    {
+                                        actions.push(Action::Accept {
+                                            request_id: request.id.clone(),
+                                            seat_id: seat_id.clone(),
+                                            graphics: graphics.clone(),
+                                        });
+                                    }
+                                }
+                                let look = if seat.is_some() {
+                                    theme::Look::Plain
+                                } else {
+                                    theme::Look::Primary
+                                };
+                                if theme::small_button(ui, "Nouvelle place", look).clicked() {
+                                    actions.push(Action::CreateSeat {
                                         request_id: request.id.clone(),
-                                        seat_id,
                                         graphics: graphics.clone(),
                                     });
                                 }
-                            }
-                            let create_button = if ready.is_empty() {
-                                egui::Button::new(theme::text(
-                                    "Créer une place",
-                                    13.5,
-                                    theme::ON_ACCENT,
-                                ))
-                                .fill(theme::ACCENT)
-                            } else {
-                                egui::Button::new(theme::text(
-                                    "Créer une place",
-                                    13.5,
-                                    theme::PRIMARY,
-                                ))
-                                .fill(theme::SURFACE)
-                                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-                            };
-                            if ui
-                                .add(create_button.corner_radius(egui::CornerRadius::same(8)))
-                                .clicked()
-                            {
-                                actions.push(Action::CreateSeat {
-                                    request_id: request.id.clone(),
-                                    graphics: graphics.clone(),
-                                });
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(theme::text(
-                                        "Aller aux places",
-                                        13.0,
-                                        theme::SECONDARY,
-                                    ))
-                                    .fill(theme::SURFACE)
-                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-                                    .corner_radius(egui::CornerRadius::same(8)),
-                                )
-                                .clicked()
-                            {
-                                actions.push(Action::GoToSeats);
-                                *close_req = true;
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(theme::text("Refuser", 13.0, theme::ERR))
-                                        .fill(theme::ERR_SOFT)
-                                        .stroke(egui::Stroke::new(1.0_f32, theme::ERR))
-                                        .corner_radius(egui::CornerRadius::same(8)),
-                                )
-                                .clicked()
-                            {
-                                actions.push(Action::Refuse(request.id.clone()));
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(theme::text(
-                                        "Annuler",
-                                        13.0,
-                                        theme::SECONDARY,
-                                    ))
-                                    .fill(theme::SURFACE)
-                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-                                    .corner_radius(egui::CornerRadius::same(8)),
-                                )
-                                .clicked()
-                            {
-                                *close_req = true;
-                            }
-                        });
+                                if ready.is_empty()
+                                    && theme::small_button(
+                                        ui,
+                                        "Voir les places",
+                                        theme::Look::Plain,
+                                    )
+                                    .clicked()
+                                {
+                                    actions.push(Action::GoToSeats);
+                                    *close_req = true;
+                                }
+                                ui.with_layout(
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        if theme::small_button(ui, "Refuser", theme::Look::Danger)
+                                            .clicked()
+                                        {
+                                            actions.push(Action::Refuse(request.id.clone()));
+                                        }
+                                    },
+                                );
+                            },
+                        );
                     },
                 );
                 if let Some(choice) = choice {
@@ -551,52 +489,23 @@ impl Panel {
             |ui| {
                 ui.set_width(320.0);
                 if let Some(req) = &self.last_toast_req {
-                    ui.horizontal(|ui| {
-                        let (av_rect, _) =
-                            ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
-                        theme::avatar(
-                            ui.painter(),
-                            av_rect.center(),
-                            14.0,
-                            &req.pseudo,
-                            theme::AvatarState::Idle,
-                        );
-                        ui.vertical(|ui| {
-                            ui.label(theme::title("Demande d'accès", 14.0));
-                            ui.horizontal(|ui| {
-                                ui.label(theme::text(
-                                    format!("{} · {}", req.pseudo, req.device),
-                                    12.5,
-                                    theme::PRIMARY,
-                                ));
-                                ui.label(theme::mono(&req.address, 12.0, theme::FAINT));
-                            });
-                        });
-                    });
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(theme::text("Examiner", 13.0, theme::ON_ACCENT))
-                                    .fill(theme::ACCENT)
-                                    .corner_radius(egui::CornerRadius::same(8)),
-                            )
-                            .clicked()
-                        {
-                            open_from_toast = true;
-                        }
-                        if ui
-                            .add(
-                                egui::Button::new(theme::text("Ignorer", 13.0, theme::SECONDARY))
-                                    .fill(theme::SURFACE)
-                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-                                    .corner_radius(egui::CornerRadius::same(8)),
-                            )
-                            .clicked()
-                        {
-                            dismiss_toast_id = Some(req.id.clone());
-                        }
-                    });
+                    crate::dialog::person_line(
+                        ui,
+                        &req.pseudo,
+                        &format!("{} veut rejoindre ce PC", req.pseudo),
+                        &format!("{}, {}", req.device, req.address),
+                    );
+                    let (ignored, opened) = crate::dialog::actions(
+                        ui,
+                        "Plus tard",
+                        "Répondre",
+                        theme::Look::Primary,
+                        true,
+                    );
+                    open_from_toast = opened;
+                    if ignored {
+                        dismiss_toast_id = Some(req.id.clone());
+                    }
                 }
             },
         );
@@ -621,17 +530,12 @@ impl Panel {
                                     13.0,
                                     theme::SECONDARY,
                                 ));
-                                if ui
-                                    .add(
-                                        egui::Button::new(theme::text(
-                                            "Afficher la demande",
-                                            12.5,
-                                            theme::ACCENT,
-                                        ))
-                                        .fill(theme::ACCENT_SOFT)
-                                        .corner_radius(egui::CornerRadius::same(8)),
-                                    )
-                                    .clicked()
+                                if theme::small_button(
+                                    ui,
+                                    "Afficher la demande",
+                                    theme::Look::Plain,
+                                )
+                                .clicked()
                                 {
                                     self.hidden = false;
                                     self.modal_open = true;
@@ -672,18 +576,7 @@ impl Panel {
                     ui.horizontal(|ui| {
                         ui.label(theme::text(tracked.text(), 13.5, color));
                         if tracked.progress != Progress::Pairing
-                            && ui
-                                .add(
-                                    egui::Button::new(theme::text(
-                                        "Fermer",
-                                        12.0,
-                                        theme::SECONDARY,
-                                    ))
-                                    .fill(theme::SURFACE)
-                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-                                    .corner_radius(egui::CornerRadius::same(8)),
-                                )
-                                .clicked()
+                            && theme::small_button(ui, "Fermer", theme::Look::Plain).clicked()
                         {
                             actions.push(Action::Dismiss(id.clone()));
                         }

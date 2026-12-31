@@ -263,7 +263,7 @@ pub struct DeleteReport {
 }
 
 /// Paramètres du profil ; les détails ne sont transmis que pour Custom.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphicsChoice {
     pub graphics_profile: String,

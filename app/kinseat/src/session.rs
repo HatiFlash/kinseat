@@ -46,9 +46,13 @@ pub enum Command {
     LighteningReport(String),
     LibraryList,
     LibraryScan,
+    /// Ajoute un programme au catalogue, puis l'autorise au joueur donné.
     LibraryAdd {
+        key: String,
         name: String,
         exe_path: String,
+        account: Option<String>,
+        separate_saves: bool,
     },
     LibraryRemove(String),
     LibraryAssign {
@@ -226,6 +230,42 @@ fn snapshot() -> Event {
     }
 }
 
+/// Ajout, réglage des sauvegardes, puis autorisation : le joueur ne voit jamais un programme
+/// à moitié réglé.
+fn library_add(
+    name: &str,
+    exe_path: &str,
+    account: Option<&str>,
+    separate_saves: bool,
+) -> io::Result<serde_json::Value> {
+    let r = kinseat_ipc::library_add_request(64, name, exe_path);
+    let added: serde_json::Value = call_with(r.method, r.params, r.id)?;
+    let id = added["games"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|game| {
+            game["exePath"]
+                .as_str()
+                .is_some_and(|exe| exe.eq_ignore_ascii_case(exe_path))
+        })
+        .and_then(|game| game["id"].as_str())
+        .ok_or_else(|| io::Error::other("Le programme n'a pas été ajouté au catalogue."))?
+        .to_owned();
+    if !separate_saves {
+        call_with::<serde_json::Value>(
+            "library.setOptions",
+            serde_json::json!({"gameId":id,"saveIsolation":"off"}),
+            68,
+        )?;
+    }
+    let Some(account) = account else {
+        return Ok(added);
+    };
+    let r = kinseat_ipc::library_assign_request(66, &id, account, true);
+    call_with(r.method, r.params, r.id)
+}
+
 /// Exécute les opérations longues dans l'ordre, une à la fois.
 fn run_slow(rx: Receiver<Command>, tx: &Sender<Event>, ctx: &egui::Context) {
     while let Ok(command) = rx.recv() {
@@ -263,16 +303,15 @@ fn run_slow(rx: Receiver<Command>, tx: &Sender<Event>, ctx: &egui::Context) {
                     })),
                 );
             }
-            Command::LibraryAdd { name, exe_path } => {
-                let r = kinseat_ipc::library_add_request(64, &name, &exe_path);
-                send(
-                    tx,
-                    ctx,
-                    Event::LibraryChanged(
-                        crate::library::ADD_KEY.into(),
-                        call_with(r.method, r.params, r.id),
-                    ),
-                );
+            Command::LibraryAdd {
+                key,
+                name,
+                exe_path,
+                account,
+                separate_saves,
+            } => {
+                let result = library_add(&name, &exe_path, account.as_deref(), separate_saves);
+                send(tx, ctx, Event::LibraryChanged(key, result));
             }
             Command::LibraryAssign {
                 game_id,

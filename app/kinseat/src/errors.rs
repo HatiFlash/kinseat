@@ -22,10 +22,10 @@ pub fn classify(error: &io::Error) -> Kind {
 
 pub fn description(kind: Kind) -> (&'static str, &'static str) {
     match kind {
-        Kind::Stopped => ("Service arrêté", "Le service Kinseat ne répond pas. Vérifiez qu’il est démarré dans les Services Windows."),
+        Kind::Stopped => ("Service arrêté", "Le service Kinseat ne répond pas. Vérifie qu’il est démarré dans les Services Windows."),
         Kind::Permission => ("Autorisation nécessaire", "Kinseat doit être autorisé une seule fois sur ce compte Windows (droits administrateur). Ensuite, l’application s’ouvre sans nouvelle demande."),
         Kind::Busy => ("Service occupé", "La connexion est momentanément indisponible. Un nouvel essai sera effectué automatiquement."),
-        Kind::Other => ("Connexion impossible", "Vérifiez le service Kinseat, puis réessayez. Si le problème persiste, consultez les détails."),
+        Kind::Other => ("Connexion impossible", "Vérifie le service Kinseat, puis réessaie. Si le problème persiste, consulte les détails."),
     }
 }
 

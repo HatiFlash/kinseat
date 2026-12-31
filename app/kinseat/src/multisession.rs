@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Même avertissement que dans le setup Hôte.
-pub const WARNING: &str = "Nécessaire pour jouer à plusieurs en même temps sur ce PC : sans cette option, Windows n'ouvre qu'une session à la fois. RDP Wrapper est un composant tiers non officiel qui modifie le Bureau à distance de Windows (téléchargé depuis ses sources officielles). Microsoft Defender peut le signaler : une exclusion limitée à son dossier est ajoutée. Une mise à jour de Windows peut le désactiver temporairement : utilisez alors « Réparer ».";
+pub const WARNING: &str = "Nécessaire pour jouer à plusieurs en même temps sur ce PC : sans cette option, Windows n'ouvre qu'une session à la fois. RDP Wrapper est un composant tiers non officiel qui modifie le Bureau à distance de Windows (téléchargé depuis ses sources officielles). Microsoft Defender peut le signaler : une exclusion limitée à son dossier est ajoutée. Une mise à jour de Windows peut le désactiver temporairement : utilise alors « Réparer ».";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -209,7 +209,7 @@ impl Panel {
                 self.running = None;
                 self.checked = None;
             } else if run.started.elapsed() > Duration::from_secs(600) {
-                self.result = Some((false, "Pas de réponse après 10 minutes : consultez %ProgramData%\\Kinseat\\multisession.log.".into()));
+                self.result = Some((false, "Pas de réponse après 10 minutes : consulte %ProgramData%\\Kinseat\\multisession.log.".into()));
                 self.running = None;
                 self.checked = None;
             }
@@ -231,7 +231,7 @@ impl Panel {
             return;
         }
         let Some(script) = script() else {
-            self.result = Some((false, "MultiSession-Kinseat.ps1 introuvable : réinstallez Kinseat Hôte 0.3.6 ou plus récent.".into()));
+            self.result = Some((false, "MultiSession-Kinseat.ps1 introuvable : réinstalle Kinseat Hôte 0.3.6 ou plus récent.".into()));
             return;
         };
         let since = SystemTime::now();
@@ -254,35 +254,61 @@ impl Panel {
         if self.running.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
-        theme::frame().inner_margin(24).show(ui, |ui| {
-            ui.set_width(ui.available_width().min(640.0));
-            ui.label(theme::title("Plusieurs sessions Windows", 19.0));
-            ui.add_space(6.0);
-            ui.label(theme::text("Option expérimentale (RDP Wrapper)", 13.0, theme::ACCENT));
-            ui.add_space(12.0);
-            let state = self.state;
-            let broken = state == Some(State::Active) && service_active == Some(false);
-            let (label, color) = match state {
-                None => ("Vérification…", theme::SECONDARY),
-                Some(State::Inactive) => ("Inactive : une seule session Windows à la fois", theme::WARN),
-                Some(State::Active) if broken => ("Installée mais inopérante (mise à jour de Windows ?)", theme::WARN),
-                Some(State::Active) => ("Active : plusieurs places peuvent jouer en même temps", theme::OK),
-                Some(State::External) => ("Active (composant installé hors Kinseat)", theme::OK),
-            };
-            ui.label(theme::text(label, 14.0, color));
-            ui.add_space(8.0);
-            ui.label(theme::text(WARNING, 13.0, theme::SECONDARY));
-            ui.add_space(14.0);
-            if let Some(run) = &self.running {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    let current = run.rows.last().map(|r| r.message.as_str()).unwrap_or("En attente de l'autorisation administrateur…");
-                    ui.label(theme::text(if run.enable { format!("Activation · {current}") } else { format!("Désactivation · {current}") }, 14.0, theme::SECONDARY));
-                });
-                return;
-            }
-            if let Some(enable) = self.confirm {
-                ui.label(theme::text(
+        theme::tile(
+            ui,
+            theme::Glyph::Windows,
+            theme::MEMBERS[2],
+            "Plusieurs sessions",
+            WARNING,
+            |ui| {
+                let state = self.state;
+                let broken = state == Some(State::Active) && service_active == Some(false);
+                let (label, color) = match state {
+                    None => ("Vérification…", theme::SECONDARY),
+                    Some(State::Inactive) => (
+                        "Inactive : une seule session Windows à la fois",
+                        theme::WARN,
+                    ),
+                    Some(State::Active) if broken => (
+                        "Installée mais inopérante (mise à jour de Windows ?)",
+                        theme::WARN,
+                    ),
+                    Some(State::Active) => (
+                        "Active : plusieurs places peuvent jouer en même temps",
+                        theme::OK,
+                    ),
+                    Some(State::External) => {
+                        ("Active (composant installé hors Kinseat)", theme::OK)
+                    }
+                };
+                ui.label(theme::text(label, 14.0, color));
+                theme::note(
+                    ui,
+                    "Option expérimentale, avec RDP Wrapper.",
+                    theme::SECONDARY,
+                );
+                if let Some(run) = &self.running {
+                    ui.horizontal(|ui| {
+                        theme::loader(ui, 20.0, theme::ACCENT);
+                        let current = run
+                            .rows
+                            .last()
+                            .map(|r| r.message.as_str())
+                            .unwrap_or("En attente de l'autorisation administrateur…");
+                        ui.label(theme::text(
+                            if run.enable {
+                                format!("Activation · {current}")
+                            } else {
+                                format!("Désactivation · {current}")
+                            },
+                            14.0,
+                            theme::SECONDARY,
+                        ));
+                    });
+                    return;
+                }
+                if let Some(enable) = self.confirm {
+                    ui.label(theme::text(
                     if enable {
                         "Confirmer ? Windows demandera une autorisation administrateur. Les places ouvertes seront déconnectées pendant le redémarrage du Bureau à distance."
                     } else {
@@ -291,43 +317,57 @@ impl Panel {
                     14.0,
                     theme::PRIMARY,
                 ));
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    let ok = egui::Button::new(theme::title(if enable { "Confirmer l'activation" } else { "Confirmer le retrait" }, 14.0).color(theme::ON_ACCENT)).fill(theme::ACCENT).corner_radius(6).min_size(egui::vec2(200.0, 36.0));
-                    if ui.add(ok).clicked() {
-                        self.confirm = None;
-                        self.start(enable, demo);
-                    }
-                    if ui.add(egui::Button::new("Annuler").corner_radius(6).min_size(egui::vec2(120.0, 36.0))).clicked() {
-                        self.confirm = None;
-                    }
-                });
-            } else {
-                let action = match state {
-                    Some(State::Inactive) => Some((true, "Activer")),
-                    Some(State::Active) if broken => Some((true, "Réparer")),
-                    _ => None,
-                };
-                ui.horizontal(|ui| {
-                    if let Some((enable, text)) = action {
-                        let b = egui::Button::new(theme::title(text, 14.0).color(theme::ON_ACCENT)).fill(theme::ACCENT).corner_radius(6).min_size(egui::vec2(160.0, 36.0));
-                        if ui.add(b).clicked() {
-                            self.confirm = Some(enable);
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        let label = if enable {
+                            "Confirmer l'activation"
+                        } else {
+                            "Confirmer le retrait"
+                        };
+                        if theme::small_button(ui, label, theme::Look::Primary).clicked() {
+                            self.confirm = None;
+                            self.start(enable, demo);
                         }
+                        if theme::small_button(ui, "Annuler", theme::Look::Plain).clicked() {
+                            self.confirm = None;
+                        }
+                    });
+                } else {
+                    let action = match state {
+                        Some(State::Inactive) => Some((true, "Activer")),
+                        Some(State::Active) if broken => Some((true, "Réparer")),
+                        _ => None,
+                    };
+                    ui.horizontal(|ui| {
+                        if let Some((enable, text)) = action {
+                            if theme::small_button(ui, text, theme::Look::Primary).clicked() {
+                                self.confirm = Some(enable);
+                            }
+                        }
+                        if state == Some(State::Active)
+                            && theme::small_button(ui, "Désactiver", theme::Look::Plain).clicked()
+                        {
+                            self.confirm = Some(false);
+                        }
+                    });
+                    if state == Some(State::External) {
+                        ui.label(theme::text(
+                            "Kinseat ne modifie pas un composant qu'il n'a pas installé.",
+                            13.0,
+                            theme::SECONDARY,
+                        ));
                     }
-                    if state == Some(State::Active) && ui.add(egui::Button::new("Désactiver").corner_radius(6).min_size(egui::vec2(140.0, 36.0))).clicked() {
-                        self.confirm = Some(false);
-                    }
-                });
-                if state == Some(State::External) {
-                    ui.label(theme::text("Kinseat ne modifie pas un composant qu'il n'a pas installé.", 13.0, theme::SECONDARY));
                 }
-            }
-            if let Some((ok, message)) = &self.result {
-                ui.add_space(10.0);
-                ui.label(theme::text(message, 14.0, if *ok { theme::OK } else { theme::ERR }));
-            }
-        });
+                if let Some((ok, message)) = &self.result {
+                    ui.add_space(10.0);
+                    ui.label(theme::text(
+                        message,
+                        14.0,
+                        if *ok { theme::OK } else { theme::ERR },
+                    ));
+                }
+            },
+        );
     }
 }
 

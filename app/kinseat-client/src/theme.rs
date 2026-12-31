@@ -9,59 +9,7 @@ use egui::{
 #[cfg(windows)]
 static HAS_TITLES: AtomicBool = AtomicBool::new(false);
 
-// Palette unifiée « Dock & Split-Stage » (obsidienne / cyan)
-#[allow(dead_code)]
-pub const TITLEBAR: Color32 = Color32::from_rgb(0x08, 0x09, 0x0c);
-pub const CANVAS: Color32 = Color32::from_rgb(0x0c, 0x0d, 0x11);
-pub const PANEL: Color32 = Color32::from_rgb(0x14, 0x16, 0x1c);
-pub const SURFACE: Color32 = Color32::from_rgb(0x1b, 0x1e, 0x27);
-pub const HOVER: Color32 = Color32::from_rgb(0x22, 0x26, 0x33);
-pub const BORDER: Color32 = Color32::from_rgb(0x25, 0x29, 0x35);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(0x36, 0x3c, 0x4e);
-pub const PRIMARY: Color32 = Color32::from_rgb(0xf4, 0xf4, 0xf6);
-pub const SECONDARY: Color32 = Color32::from_rgb(0x9c, 0xa3, 0xaf);
-pub const FAINT: Color32 = Color32::from_rgb(0x6b, 0x72, 0x80);
-pub const ACCENT: Color32 = Color32::from_rgb(0x38, 0xbd, 0xf8);
-/// #38bdf8 @ alpha 36 (14 %)
-#[allow(dead_code)]
-pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(8, 27, 35, 36);
-/// #38bdf8 @ alpha 115 (45 %)
-pub const ACCENT_BORDER: Color32 = Color32::from_rgba_premultiplied(25, 85, 112, 115);
-pub const ON_ACCENT: Color32 = Color32::from_rgb(0x05, 0x19, 0x23);
-pub const OK: Color32 = Color32::from_rgb(0x10, 0xb9, 0x81);
-/// #10b981 @ alpha 36 (14 %)
-#[allow(dead_code)]
-pub const OK_SOFT: Color32 = Color32::from_rgba_premultiplied(2, 26, 18, 36);
-#[allow(dead_code)]
-pub const WARN: Color32 = Color32::from_rgb(0xf5, 0x9e, 0x0b);
-/// #f59e0b @ alpha 33 (13 %)
-#[allow(dead_code)]
-pub const WARN_SOFT: Color32 = Color32::from_rgba_premultiplied(32, 20, 1, 33);
-/// #f59e0b @ alpha 102 (40 %)
-#[allow(dead_code)]
-pub const WARN_BORDER: Color32 = Color32::from_rgba_premultiplied(98, 63, 4, 102);
-pub const ERR: Color32 = Color32::from_rgb(0xf4, 0x3f, 0x5e);
-/// #f43f5e @ alpha 36 (14 %)
-#[allow(dead_code)]
-pub const ERR_SOFT: Color32 = Color32::from_rgba_premultiplied(34, 9, 13, 36);
-#[allow(dead_code)]
-pub const INFO: Color32 = Color32::from_rgb(0x81, 0x8c, 0xf8);
-pub const MEMBERS: [Color32; 6] = [
-    Color32::from_rgb(0x7f, 0xa7, 0xc9),
-    Color32::from_rgb(0xc9, 0x9a, 0x7f),
-    Color32::from_rgb(0x9a, 0xc9, 0x7f),
-    Color32::from_rgb(0xc9, 0x7f, 0xa4),
-    Color32::from_rgb(0x7f, 0xc9, 0xbe),
-    Color32::from_rgb(0xb7, 0xa6, 0xd9),
-];
-
-#[allow(dead_code)]
-pub fn member_color(name: &str) -> Color32 {
-    let hash = name.bytes().fold(2166136261_u32, |h, b| {
-        (h ^ u32::from(b)).wrapping_mul(16777619)
-    });
-    MEMBERS[hash as usize % MEMBERS.len()]
-}
+pub use kinseat_ui::*;
 
 #[allow(dead_code)]
 pub fn text(value: impl Into<String>, size: f32, color: Color32) -> RichText {
@@ -106,12 +54,6 @@ pub fn title(value: impl Into<String>, size: f32) -> RichText {
 pub fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
-}
-
-#[allow(dead_code)]
-pub fn ease_out_back(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 + 2.70158 * (t - 1.0).powi(3) + 1.70158 * (t - 1.0).powi(2)
 }
 
 #[allow(dead_code)]
@@ -286,8 +228,7 @@ impl AnimatedModal {
                 ctx.request_repaint();
             }
             let alpha = ease_out_cubic(p);
-            let spring = ease_out_back(p);
-            (alpha, alpha, (1.0 - spring) * 16.0)
+            (alpha, alpha, (1.0 - ease(p)) * 16.0)
         };
 
         let screen = ctx.screen_rect();
@@ -296,11 +237,11 @@ impl AnimatedModal {
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (_, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-                let veil_a = (0.58 * backdrop_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+                let veil_a = (0.30 * backdrop_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
                 ui.painter().rect_filled(
                     screen,
                     CornerRadius::ZERO,
-                    Color32::from_rgba_unmultiplied(0, 0, 0, veil_a),
+                    Color32::from_rgba_unmultiplied(20, 28, 56, veil_a),
                 );
                 resp
             })
@@ -321,10 +262,7 @@ impl AnimatedModal {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, dy))
             .show(ctx, |ui| {
                 ui.multiply_opacity(frame_alpha);
-                egui::Frame::new()
-                    .fill(PANEL)
-                    .stroke(Stroke::new(1.0_f32, BORDER_STRONG))
-                    .corner_radius(CornerRadius::same(16))
+                bubble()
                     .inner_margin(egui::Margin::same(24))
                     .show(ui, |ui| {
                         if width > 0.0 {
@@ -372,10 +310,7 @@ pub fn toast<R>(
         .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0 + dx, -16.0))
         .show(ctx, |ui| {
             ui.multiply_opacity(t);
-            egui::Frame::new()
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0_f32, BORDER_STRONG))
-                .corner_radius(CornerRadius::same(14))
+            bubble()
                 .inner_margin(egui::Margin::same(14))
                 .show(ui, |ui| ui.add_enabled_ui(visible, add_contents).inner)
                 .inner
@@ -403,48 +338,9 @@ pub fn pulse(ctx: &egui::Context, status: &str, reduced: bool, color: Color32) -
 #[allow(dead_code)]
 pub fn card_hover(ui: &egui::Ui, id: egui::Id, hovered: bool, reduced: bool, rect: Rect) -> Rect {
     let amount = anim(ui.ctx(), id, hovered, 180.0, reduced);
-    let raised = rect.translate(egui::vec2(0.0, -2.5 * amount));
-    ui.painter().rect_filled(
-        raised,
-        CornerRadius::same(14),
-        PANEL.lerp_to_gamma(SURFACE, amount * 0.75),
-    );
-    ui.painter().rect_stroke(
-        raised,
-        CornerRadius::same(14),
-        Stroke::new(1.0_f32, BORDER.lerp_to_gamma(BORDER_STRONG, amount)),
-        egui::StrokeKind::Inside,
-    );
+    let raised = rect.translate(egui::vec2(0.0, -2.0 * amount));
+    paint_bubble(ui.painter(), raised, 18, amount);
     raised
-}
-
-#[allow(dead_code)]
-pub fn toggle(ui: &mut egui::Ui, on: &mut bool, reduced: bool) -> egui::Response {
-    let desired_size = egui::vec2(38.0, 22.0);
-    let (rect, mut response) = ui.allocate_exact_size(desired_size, egui::Sense::click());
-    if response.clicked() {
-        *on = !*on;
-        response.mark_changed();
-    }
-    if ui.is_rect_visible(rect) {
-        let raw = anim(ui.ctx(), response.id, *on, 180.0, reduced);
-        let t = ease_out_cubic(raw);
-        let bg = SURFACE.lerp_to_gamma(OK, t);
-        let border = BORDER_STRONG.lerp_to_gamma(OK, t);
-        let r = (rect.height() * 0.5).round() as u8;
-        ui.painter().rect_filled(rect, CornerRadius::same(r), bg);
-        ui.painter().rect_stroke(
-            rect,
-            CornerRadius::same(r),
-            Stroke::new(1.0_f32, border),
-            egui::StrokeKind::Inside,
-        );
-        let half_h = rect.height() * 0.5;
-        let cx = egui::lerp((rect.left() + half_h)..=(rect.right() - half_h), t);
-        ui.painter()
-            .circle_filled(Pos2::new(cx, rect.center().y), half_h - 3.0, PRIMARY);
-    }
-    response
 }
 
 // ---------------------------------------------------------------------------
@@ -495,7 +391,7 @@ fn initials(name: &str) -> String {
         let b = words[1].chars().next().unwrap_or('?');
         format!("{a}{b}").to_uppercase()
     } else if let Some(first) = words.first() {
-        first.chars().take(2).collect::<String>().to_uppercase()
+        first.chars().take(1).collect::<String>().to_uppercase()
     } else {
         "?".into()
     }
@@ -509,26 +405,10 @@ fn avatar_with_color(
     base: Color32,
     state: AvatarState,
 ) {
-    let bg = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 51);
-    let ring = match state {
-        AvatarState::Playing => OK,
-        AvatarState::Notice => WARN,
-        AvatarState::Idle => BORDER,
-    };
-    // Espace de 2 px couleur PANEL entre le disque interne et l'anneau externe 1.5 px
-    let outer_r = (radius - 0.75).max(1.0);
-    let gap_r = (radius - 1.5).max(1.0);
-    let inner_r = (radius - 3.5).max(1.0);
-    painter.circle_filled(center, gap_r, PANEL);
-    painter.circle_filled(center, inner_r, bg);
-    painter.circle_stroke(center, outer_r, Stroke::new(1.5_f32, ring));
-    painter.text(
-        center,
-        egui::Align2::CENTER_CENTER,
-        label,
-        FontId::new((inner_r * 0.82).max(10.0), title_family()),
-        base,
-    );
+    paint_avatar(painter, center, radius, label, base, title_family());
+    if state == AvatarState::Notice {
+        painter.circle_stroke(center, radius + 2.0, Stroke::new(2.0_f32, WARN));
+    }
 }
 
 #[allow(dead_code)]
@@ -541,163 +421,6 @@ pub fn avatar(painter: &egui::Painter, center: Pos2, radius: f32, name: &str, st
         member_color(name),
         state,
     );
-}
-
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Icon {
-    Overview,
-    Seats,
-    Members,
-    Devices,
-    Library,
-    Settings,
-    Radar,
-    Pair,
-    Profile,
-    Stream,
-    Eye,
-    Lock,
-}
-
-pub fn icon(painter: &egui::Painter, rect: Rect, kind: Icon, color: Color32) {
-    use std::f32::consts::{PI, TAU};
-    let stroke = Stroke::new(1.8_f32, color);
-    let c = rect.center();
-    let s = rect.width().min(rect.height());
-    let p = |nx: f32, ny: f32| Pos2::new(c.x + nx * s, c.y + ny * s);
-    let arc = |center: Pos2, r: f32, a0: f32, a1: f32, steps: usize| -> Vec<Pos2> {
-        (0..=steps)
-            .map(|i| {
-                let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
-                Pos2::new(center.x + r * a.cos(), center.y + r * a.sin())
-            })
-            .collect()
-    };
-
-    match kind {
-        Icon::Overview => {
-            let gap = 0.08 * s;
-            let cell = 0.34 * s;
-            let cr = CornerRadius::same((s * 0.08).round().max(1.0) as u8);
-            for (ox, oy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let cx = c.x + ox * (cell * 0.5 + gap * 0.5);
-                let cy = c.y + oy * (cell * 0.5 + gap * 0.5);
-                let r = Rect::from_center_size(Pos2::new(cx, cy), egui::vec2(cell, cell));
-                painter.rect_stroke(r, cr, stroke, egui::StrokeKind::Middle);
-            }
-        }
-        Icon::Seats => {
-            let screen = Rect::from_min_max(p(-0.42, -0.34), p(0.42, 0.18));
-            painter.rect_stroke(
-                screen,
-                CornerRadius::same(2),
-                stroke,
-                egui::StrokeKind::Middle,
-            );
-            painter.line_segment([p(0.0, 0.18), p(0.0, 0.34)], stroke);
-            painter.line_segment([p(-0.22, 0.34), p(0.22, 0.34)], stroke);
-        }
-        Icon::Members => {
-            painter.circle_stroke(p(-0.14, -0.18), 0.14 * s, stroke);
-            painter.add(egui::Shape::line(
-                arc(p(-0.14, 0.36), 0.28 * s, PI * 1.15, PI * 1.85, 12),
-                stroke,
-            ));
-            painter.circle_stroke(p(0.22, -0.14), 0.11 * s, stroke);
-            painter.add(egui::Shape::line(
-                arc(p(0.22, 0.32), 0.22 * s, PI * 1.25, PI * 1.85, 10),
-                stroke,
-            ));
-        }
-        Icon::Devices => {
-            let pc = Rect::from_min_max(p(-0.44, -0.30), p(0.18, 0.14));
-            painter.rect_stroke(pc, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
-            painter.line_segment([p(-0.26, 0.28), p(0.04, 0.28)], stroke);
-            let phone = Rect::from_min_max(p(0.14, -0.06), p(0.44, 0.36));
-            painter.rect_filled(phone, CornerRadius::same(2), PANEL);
-            painter.rect_stroke(
-                phone,
-                CornerRadius::same(2),
-                stroke,
-                egui::StrokeKind::Middle,
-            );
-            painter.circle_filled(p(0.29, 0.26), 1.1, color);
-        }
-        Icon::Library => {
-            let body = Rect::from_min_max(p(-0.44, -0.22), p(0.44, 0.24));
-            painter.rect_stroke(
-                body,
-                CornerRadius::same((s * 0.18).round().max(2.0) as u8),
-                stroke,
-                egui::StrokeKind::Middle,
-            );
-            painter.line_segment([p(-0.28, 0.01), p(-0.12, 0.01)], stroke);
-            painter.line_segment([p(-0.20, -0.07), p(-0.20, 0.09)], stroke);
-            painter.circle_filled(p(0.16, -0.04), (s * 0.05).max(1.2), color);
-            painter.circle_filled(p(0.28, 0.06), (s * 0.05).max(1.2), color);
-        }
-        Icon::Settings => {
-            painter.circle_stroke(c, 0.15 * s, stroke);
-            painter.circle_stroke(c, 0.30 * s, stroke);
-            for i in 0..8 {
-                let a = i as f32 * TAU / 8.0;
-                let p0 = Pos2::new(c.x + 0.30 * s * a.cos(), c.y + 0.30 * s * a.sin());
-                let p1 = Pos2::new(c.x + 0.42 * s * a.cos(), c.y + 0.42 * s * a.sin());
-                painter.line_segment([p0, p1], stroke);
-            }
-        }
-        Icon::Radar => {
-            painter.circle_stroke(c, 0.40 * s, stroke);
-            painter.circle_stroke(c, 0.22 * s, stroke);
-            painter.circle_filled(c, (s * 0.06).max(1.5), color);
-            painter.line_segment([c, p(0.28, -0.28)], stroke);
-        }
-        Icon::Pair => {
-            painter.circle_stroke(p(-0.18, 0.02), 0.18 * s, stroke);
-            painter.line_segment([p(0.0, 0.02), p(0.40, 0.02)], stroke);
-            painter.line_segment([p(0.24, 0.02), p(0.24, 0.16)], stroke);
-            painter.line_segment([p(0.38, 0.02), p(0.38, 0.14)], stroke);
-        }
-        Icon::Profile => {
-            painter.circle_stroke(p(0.0, -0.18), 0.16 * s, stroke);
-            painter.add(egui::Shape::line(
-                arc(p(0.0, 0.38), 0.32 * s, PI * 1.15, PI * 1.85, 14),
-                stroke,
-            ));
-        }
-        Icon::Stream => {
-            let tri = vec![
-                p(-0.18, -0.26),
-                p(0.28, 0.0),
-                p(-0.18, 0.26),
-                p(-0.18, -0.26),
-            ];
-            painter.add(egui::Shape::line(tri, stroke));
-        }
-        Icon::Eye => {
-            let top = arc(p(0.0, 0.24), 0.46 * s, PI * 1.22, PI * 1.78, 12);
-            let bot = arc(p(0.0, -0.24), 0.46 * s, PI * 0.22, PI * 0.78, 12);
-            painter.add(egui::Shape::line(top, stroke));
-            painter.add(egui::Shape::line(bot, stroke));
-            painter.circle_stroke(c, 0.13 * s, stroke);
-        }
-        Icon::Lock => {
-            let body = Rect::from_min_max(p(-0.30, -0.02), p(0.30, 0.38));
-            painter.rect_stroke(
-                body,
-                CornerRadius::same(2),
-                stroke,
-                egui::StrokeKind::Middle,
-            );
-            painter.add(egui::Shape::line(
-                arc(p(0.0, -0.16), 0.18 * s, PI, TAU, 12),
-                stroke,
-            ));
-            painter.line_segment([p(-0.18, -0.16), p(-0.18, -0.02)], stroke);
-            painter.line_segment([p(0.18, -0.16), p(0.18, -0.02)], stroke);
-        }
-    }
 }
 
 #[allow(dead_code)]
@@ -741,11 +464,7 @@ pub fn sparkline(painter: &egui::Painter, rect: Rect, samples: &[f32], color: Co
 
 #[allow(dead_code)]
 pub fn frame() -> egui::Frame {
-    egui::Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(CornerRadius::same(14))
-        .inner_margin(16)
+    bubble()
 }
 
 pub fn install(ctx: &egui::Context) {
@@ -778,8 +497,8 @@ pub fn install(ctx: &egui::Context) {
             HAS_TITLES.store(true, Ordering::Relaxed);
         }
     }
-    ctx.set_theme(egui::ThemePreference::Dark);
-    let mut visuals = Visuals::dark();
+    ctx.set_theme(egui::ThemePreference::Light);
+    let mut visuals = Visuals::light();
     visuals.panel_fill = CANVAS;
     visuals.window_fill = PANEL;
     visuals.extreme_bg_color = CANVAS;
@@ -789,40 +508,39 @@ pub fn install(ctx: &egui::Context) {
     visuals.widgets.noninteractive.bg_fill = PANEL;
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, PRIMARY);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(8);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(12);
 
     visuals.widgets.inactive.weak_bg_fill = SURFACE;
     visuals.widgets.inactive.bg_fill = SURFACE;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_STRONG);
+    visuals.hyperlink_color = ACCENT;
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, PRIMARY);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(12);
 
     visuals.widgets.hovered.weak_bg_fill = HOVER;
     visuals.widgets.hovered.bg_fill = HOVER;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BORDER_STRONG);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, PRIMARY);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(12);
 
     visuals.widgets.active.bg_fill = ACCENT;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, ON_ACCENT);
-    visuals.widgets.active.corner_radius = CornerRadius::same(8);
+    visuals.widgets.active.corner_radius = CornerRadius::same(12);
 
     visuals.widgets.open.bg_fill = SURFACE;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, ACCENT_BORDER);
     visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, PRIMARY);
-    visuals.widgets.open.corner_radius = CornerRadius::same(8);
+    visuals.widgets.open.corner_radius = CornerRadius::same(12);
 
     visuals.selection.bg_fill = ACCENT;
     visuals.selection.stroke = Stroke::new(1.0_f32, ON_ACCENT);
-    visuals.window_shadow = egui::epaint::Shadow::NONE;
     visuals.window_stroke = Stroke::new(1.0_f32, BORDER_STRONG);
     visuals.window_corner_radius = CornerRadius::same(16);
     visuals.text_edit_bg_color = Some(SURFACE);
-    visuals.popup_shadow = egui::epaint::Shadow::NONE;
-    ctx.set_visuals_of(egui::Theme::Dark, visuals);
+    ctx.set_visuals_of(egui::Theme::Light, visuals);
 
-    let mut style: Style = (*ctx.style_of(egui::Theme::Dark)).clone();
+    let mut style: Style = (*ctx.style_of(egui::Theme::Light)).clone();
     style.spacing.window_margin = egui::Margin::same(24);
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(12.0, 8.0);
@@ -840,5 +558,5 @@ pub fn install(ctx: &egui::Context) {
         egui::TextStyle::Monospace,
         FontId::new(13.0, FontFamily::Monospace),
     );
-    ctx.set_style_of(egui::Theme::Dark, style);
+    ctx.set_style_of(egui::Theme::Light, style);
 }

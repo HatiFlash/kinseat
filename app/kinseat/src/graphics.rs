@@ -10,174 +10,147 @@ pub fn profile_label(value: &str) -> &'static str {
     }
 }
 
-pub fn encoding_label(value: &str) -> &'static str {
-    match value {
-        "Quality" => "Qualité",
-        "Latency" => "Faible latence",
-        _ => "Équilibré",
-    }
+const RESOLUTIONS: [(u32, u32); 5] = [
+    (1280, 720),
+    (1600, 900),
+    (1920, 1080),
+    (2560, 1440),
+    (3840, 2160),
+];
+
+/// Tailles d'écran courantes ; renvoie celle qui vient d'être choisie.
+pub fn resolution_chips(ui: &mut egui::Ui, current: (u32, u32)) -> Option<(u32, u32)> {
+    let labels = RESOLUTIONS.map(|(w, h)| format!("{w} × {h}"));
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    theme::chips(ui, &labels, |i| RESOLUTIONS[i] == current)
+        .map(|i| RESOLUTIONS[i])
+        .filter(|size| *size != current)
 }
 
 pub fn selector(ui: &mut egui::Ui, id: impl std::hash::Hash, choice: &mut GraphicsChoice) {
-    ui.label(theme::title("Profil graphique", 15.0));
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(profile_label(&choice.graphics_profile))
-        .show_ui(ui, |ui| {
-            for value in ["Economy", "Balanced", "Quality", "Custom"] {
-                if ui
-                    .selectable_label(choice.graphics_profile == value, profile_label(value))
-                    .clicked()
-                {
-                    *choice = GraphicsChoice::preset(value);
-                    if value == "Custom" {
-                        choice.vram_budget_mb = Some(3072);
-                        choice.width = Some(1920);
-                        choice.height = Some(1080);
-                        choice.fps = Some(60);
-                        choice.nvenc_preset = Some("Balanced".into());
-                    }
-                }
+    const PROFILES: [&str; 4] = ["Economy", "Balanced", "Quality", "Custom"];
+    const PRESETS: [&str; 3] = ["Latency", "Balanced", "Quality"];
+    ui.push_id(id, |ui| {
+        theme::caption(ui, "Profil graphique");
+        if let Some(index) = theme::segments(
+            ui,
+            &PROFILES.map(profile_label),
+            PROFILES.iter().position(|p| *p == choice.graphics_profile),
+        ) {
+            *choice = GraphicsChoice::preset(PROFILES[index]);
+            if PROFILES[index] == "Custom" {
+                choice.vram_budget_mb = Some(3072);
+                choice.width = Some(1920);
+                choice.height = Some(1080);
+                choice.fps = Some(60);
+                choice.nvenc_preset = Some("Balanced".into());
             }
+        }
+        if choice.graphics_profile != "Custom" {
+            theme::fact(
+                ui,
+                "Mémoire vidéo prévue",
+                &format!("{} Go", choice.budget_mb() / 1024),
+            );
+            return;
+        }
+        let mut budget = u32::try_from(choice.budget_mb()).unwrap_or(65536);
+        let shown = format!("{:.1} Go", f64::from(budget) / 1024.0).replace('.', ",");
+        let most = budget.max(24576);
+        theme::slider(
+            ui,
+            "Mémoire vidéo prévue",
+            &shown,
+            &mut budget,
+            512..=most,
+            256,
+            theme::GPU,
+        );
+        choice.vram_budget_mb = Some(u64::from(budget));
+
+        let mut size = (choice.width.unwrap_or(1920), choice.height.unwrap_or(1080));
+        theme::caption(ui, "Taille de l'écran");
+        if let Some(chosen) = resolution_chips(ui, size) {
+            size = chosen;
+        }
+        ui.horizontal(|ui| {
+            ui.set_min_height(34.0);
+            theme::note(ui, "Ou une autre taille :", theme::SECONDARY);
+            ui.add(egui::DragValue::new(&mut size.0).range(640..=7680));
+            ui.label("×");
+            ui.add(egui::DragValue::new(&mut size.1).range(480..=4320));
         });
-    if choice.graphics_profile == "Custom" {
-        let mut budget = choice.budget_mb();
-        let mut width = choice.width.unwrap_or(1920);
-        let mut height = choice.height.unwrap_or(1080);
+        choice.width = Some(size.0);
+        choice.height = Some(size.1);
+
         let mut fps = choice.fps.unwrap_or(60);
-        let mut preset = choice
-            .nvenc_preset
-            .clone()
-            .unwrap_or_else(|| "Balanced".into());
-        egui::Grid::new("custom-graphics-grid")
-            .num_columns(2)
-            .spacing([14.0, 6.0])
-            .show(ui, |ui| {
-                ui.label("Budget (Mo)")
-                    .on_hover_text("Budget indicatif de VRAM pour cette place.");
-                ui.add(
-                    egui::DragValue::new(&mut budget)
-                        .range(512..=65536)
-                        .speed(128),
-                );
-                ui.end_row();
-                ui.label("Largeur")
-                    .on_hover_text("Largeur de l'écran en pixels.");
-                ui.add(egui::DragValue::new(&mut width).range(640..=7680));
-                ui.end_row();
-                ui.label("Hauteur")
-                    .on_hover_text("Hauteur de l'écran en pixels.");
-                ui.add(egui::DragValue::new(&mut height).range(480..=4320));
-                ui.end_row();
-                ui.label("i/s").on_hover_text("Images par seconde du flux.");
-                ui.add(egui::DragValue::new(&mut fps).range(30..=240));
-                ui.end_row();
-                ui.label("Encodage")
-                    .on_hover_text("Qualité ou réactivité du flux vidéo.");
-                egui::ComboBox::from_id_salt("custom-nvenc")
-                    .selected_text(encoding_label(&preset))
-                    .show_ui(ui, |ui| {
-                        for value in ["Quality", "Balanced", "Latency"] {
-                            ui.selectable_value(&mut preset, value.into(), encoding_label(value));
-                        }
-                    });
-                ui.end_row();
-            });
-        choice.vram_budget_mb = Some(budget);
-        choice.width = Some(width);
-        choice.height = Some(height);
+        let shown = fps.to_string();
+        theme::slider(
+            ui,
+            "Images par seconde",
+            &shown,
+            &mut fps,
+            30..=240,
+            5,
+            theme::CPU,
+        );
         choice.fps = Some(fps);
-        choice.nvenc_preset = Some(preset);
-    }
-    ui.label(theme::mono(
-        format!("Budget indicatif : {} Mo", choice.budget_mb()),
-        12.5,
-        theme::SECONDARY,
-    ));
+
+        let preset = choice.nvenc_preset.as_deref().unwrap_or("Balanced");
+        theme::caption(ui, "Priorité de l'image");
+        let current = PRESETS.iter().position(|p| *p == preset);
+        if let Some(index) = theme::segments(ui, &["Réactive", "Équilibrée", "Nette"], current) {
+            choice.nvenc_preset = Some(PRESETS[index].into());
+        } else if choice.nvenc_preset.is_none() {
+            choice.nvenc_preset = Some("Balanced".into());
+        }
+    });
 }
 
-pub fn gauge(
-    ui: &mut egui::Ui,
-    budget: Option<&GpuBudget>,
-    choice: &GraphicsChoice,
-    reduced: bool,
-) {
+/// Mémoire graphique : déjà prise par les autres places, puis par celle-ci.
+pub fn gauge(ui: &mut egui::Ui, budget: Option<&GpuBudget>, choice: &GraphicsChoice) {
     if let Some(budget) = budget {
         let used_mb = budget.usable_mb.saturating_sub(budget.free_mb);
-        let projected_mb = used_mb.saturating_add(choice.budget_mb());
         let over = choice.budget_mb() > budget.free_mb;
-        ui.label(theme::text(
-            format!(
-                "{} · {} Mo libres sur {} Mo attribuables ({} Mo réservés hôte)",
-                budget.gpu_name, budget.free_mb, budget.usable_mb, budget.host_reserve_mb
-            ),
-            12.5,
-            theme::SECONDARY,
-        ));
-        ui.add_space(4.0);
-        let bar_w = ui.available_width().clamp(120.0, 380.0);
-        let proj_go = format!("{:.1}", projected_mb as f64 / 1024.0).replace('.', ",");
-        let total_go = format!("{:.1}", budget.usable_mb as f64 / 1024.0).replace('.', ",");
+        let go = |mb: u64| format!("{:.1}", mb as f64 / 1024.0).replace('.', ",");
         ui.horizontal(|ui| {
-            ui.set_width(bar_w);
-            ui.label(theme::text("Budget VRAM projeté", 12.5, theme::PRIMARY));
+            ui.label(theme::text("Mémoire graphique", 14.0, theme::PRIMARY));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(theme::mono(
-                    format!("{proj_go} / {total_go} Go"),
-                    12.5,
-                    if over { theme::WARN } else { theme::ACCENT },
+                ui.label(theme::title(
+                    format!(
+                        "{} sur {} Go",
+                        go(used_mb.saturating_add(choice.budget_mb())),
+                        go(budget.usable_mb)
+                    ),
+                    14.0,
                 ));
             });
         });
-        let ratio = if budget.usable_mb == 0 {
-            0.0
-        } else {
-            projected_mb as f32 / budget.usable_mb as f32
-        };
-        let target = ratio.clamp(0.0, 1.0);
-        let value = if reduced {
-            target
-        } else {
-            let v = ui
-                .ctx()
-                .animate_value_with_time(ui.id().with("vram-projected"), target, 0.24);
-            if (v - target).abs() > 0.001 {
-                ui.ctx().request_repaint();
-            }
-            v
-        };
-        let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(bar_w, 10.0), egui::Sense::hover());
-        let p = ui.painter();
-        p.rect_filled(bar_rect, egui::CornerRadius::same(99), theme::SURFACE);
-        p.rect_stroke(
-            bar_rect,
-            egui::CornerRadius::same(99),
-            egui::Stroke::new(1.0_f32, theme::BORDER),
-            egui::StrokeKind::Inside,
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 12.0), egui::Sense::hover());
+        let part = |mb: u64| mb as f32 / budget.usable_mb.max(1) as f32;
+        let color = if over { theme::WARN } else { theme::ACCENT };
+        theme::live_gauge(
+            ui,
+            ui.id().with("memoire-graphique"),
+            rect,
+            &[
+                (part(used_mb), theme::BORDER_STRONG),
+                (part(choice.budget_mb()), color),
+            ],
         );
-        let fill_w = (bar_rect.width() * value).max(0.0);
-        let budget_hint = "Budget projeté par rapport à la VRAM attribuable ; le choix seul est comparé à la VRAM libre";
-        let bar_response = ui.interact(
-            bar_rect,
-            ui.id().with("vram-projected-hint"),
-            egui::Sense::hover(),
-        );
-        bar_response.on_hover_text(budget_hint);
-        if fill_w > 1.0 {
-            let fill_rect =
-                egui::Rect::from_min_size(bar_rect.min, egui::vec2(fill_w, bar_rect.height()));
-            p.rect_filled(
-                fill_rect,
-                egui::CornerRadius::same(99),
-                if over { theme::WARN } else { theme::ACCENT },
-            );
-        }
+        response.on_hover_text(format!(
+            "{}\nGris : autres places. En couleur : ce que prendrait celle-ci.\n{} Go restent réservés au PC.",
+            budget.gpu_name,
+            go(budget.host_reserve_mb)
+        ));
         if over {
             ui.add_space(4.0);
-            ui.label(theme::text("Le budget choisi dépasse la VRAM disponible. Réduisez le profil, libérez une place ou diminuez la réserve du poste principal.", 13.0, theme::WARN));
+            ui.label(theme::text("Il n’y a pas assez de mémoire graphique libre. Choisis un réglage plus léger ou ferme une autre place.", 13.0, theme::WARN));
         }
     } else {
         ui.label(theme::text(
-            "Budget VRAM indisponible : vérifiez la connexion ou mettez à jour le service.",
+            "Budget VRAM indisponible : vérifie la connexion ou mets à jour le service.",
             13.0,
             theme::SECONDARY,
         ));
@@ -187,9 +160,9 @@ pub fn gauge(
 
 pub fn error_text(error: &str) -> String {
     if error.starts_with("insufficient_vram") {
-        format!("VRAM insuffisante pour ce profil. {error} Réduisez le budget, libérez une place ou ajustez la réserve du poste principal.")
+        format!("VRAM insuffisante pour ce profil. {error} Réduis le budget, libère une place ou ajuste la réserve du poste principal.")
     } else if error.starts_with("unknown_method") {
-        "Mettez à jour le service Kinseat".into()
+        "Mets à jour le service Kinseat".into()
     } else {
         crate::notice::seat_error(error)
     }

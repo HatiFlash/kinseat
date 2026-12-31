@@ -1,0 +1,10 @@
+[package]
+name = "kinseat-ui"
+version = "0.3.28"
+edition.workspace = true
+rust-version.workspace = true
+description = "Apparence commune à Kinseat Hôte et Kinseat Client"
+
+[dependencies]
+egui = "=0.32.3"
+image = { version = "=0.25.9", default-features = false, features = ["jpeg"] }

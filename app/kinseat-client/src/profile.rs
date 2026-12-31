@@ -193,6 +193,8 @@ pub struct Form {
     pub current: String,
     pub pin: String,
     pub confirm: String,
+    /// Le joueur veut un code à l'ouverture (création du profil).
+    pub with_pin: bool,
     /// Codes PIN refusés à la suite, et fin de l'attente imposée.
     pub failures: u32,
     pub blocked_until: Option<std::time::Instant>,

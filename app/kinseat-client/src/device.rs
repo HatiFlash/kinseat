@@ -1,15 +1,101 @@
-use crate::recommend::{ratio, ScreenSpec};
+use crate::recommend::ScreenSpec;
 #[derive(Clone)]
 pub struct Device {
     pub screen: ScreenSpec,
-    pub scale: f32,
     /// Fréquence lue auprès du système ; sinon 60 Hz par défaut.
     pub hz_measured: bool,
+    /// Vides quand le système ne les donne pas.
     pub cpu: String,
     pub ram: String,
     pub gpu: String,
-    pub network: String,
 }
+
+/// « AMD Ryzen 7 5800X 8-Core Processor » → « AMD Ryzen 7 5800X ».
+fn short_cpu(name: &str) -> String {
+    let name = name.replace("(R)", "").replace("(TM)", "");
+    name.split_whitespace()
+        .take_while(|word| !word.ends_with("-Core") && *word != "CPU" && *word != "@")
+        .filter(|word| *word != "Processor")
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(windows)]
+fn text(wide: &[u16]) -> String {
+    let end = wide.iter().position(|c| *c == 0).unwrap_or(wide.len());
+    String::from_utf16_lossy(&wide[..end]).trim().to_owned()
+}
+
+/// Processeur, mémoire et carte graphique, lus auprès de Windows.
+#[cfg(windows)]
+fn hardware() -> (String, String, String) {
+    use windows_sys::{
+        w,
+        Win32::{
+            Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW, DISPLAY_DEVICE_PRIMARY_DEVICE},
+            System::{
+                Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ},
+                SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
+            },
+        },
+    };
+    let mut cpu = [0_u16; 128];
+    let mut bytes = std::mem::size_of_val(&cpu) as u32;
+    // SAFETY: le tampon et sa taille en octets vont ensemble ; les chaînes sont terminées par zéro.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"),
+            w!("ProcessorNameString"),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            cpu.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    let cpu = if read == 0 {
+        short_cpu(&text(&cpu))
+    } else {
+        String::new()
+    };
+    // SAFETY: structure à zéro, taille renseignée comme l'exige l'API.
+    let ram = unsafe {
+        let mut memory: MEMORYSTATUSEX = std::mem::zeroed();
+        memory.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        (GlobalMemoryStatusEx(&mut memory) != 0).then_some(memory.ullTotalPhys)
+    };
+    let ram = ram.map_or_else(String::new, |bytes| {
+        format!("{:.0} Go", bytes as f64 / f64::from(1 << 30))
+    });
+    let mut gpu = String::new();
+    for index in 0..16 {
+        // SAFETY: structure à zéro, taille renseignée comme l'exige l'API.
+        let mut card: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+        card.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        if unsafe { EnumDisplayDevicesW(std::ptr::null(), index, &mut card, 0) } == 0 {
+            break;
+        }
+        if card.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 {
+            gpu = text(&card.DeviceString);
+        }
+    }
+    (cpu, ram, gpu)
+}
+
+#[cfg(not(windows))]
+fn hardware() -> (String, String, String) {
+    let field = |file: &str, name: &str| {
+        let content = std::fs::read_to_string(file).ok()?;
+        let line = content.lines().find(|line| line.starts_with(name))?;
+        Some(line.split_once(':')?.1.trim().to_owned())
+    };
+    let cpu = field("/proc/cpuinfo", "model name").unwrap_or_default();
+    let ram = field("/proc/meminfo", "MemTotal")
+        .and_then(|v| v.split_whitespace().next()?.parse::<f64>().ok())
+        .map_or_else(String::new, |kb| format!("{:.0} Go", kb / 1_048_576.0));
+    (short_cpu(&cpu), ram, String::new())
+}
+
 /// Mode courant de l'écran qui contient ce point (pixels physiques).
 #[cfg(windows)]
 fn current_mode(point: egui::Pos2) -> Option<ScreenSpec> {
@@ -77,55 +163,42 @@ impl Device {
         if let Some(mode) = measured {
             screen = mode;
         }
-        #[cfg(target_os = "linux")]
-        let (cpu, ram) = {
-            let cpu = std::fs::read_to_string("/proc/cpuinfo")
-                .ok()
-                .and_then(|s| {
-                    s.lines().find_map(|l| {
-                        l.strip_prefix("model name")
-                            .and_then(|v| v.split_once(':'))
-                            .map(|(_, v)| v.trim().to_owned())
-                    })
-                })
-                .unwrap_or_else(|| "À détecter".into());
-            let ram = std::fs::read_to_string("/proc/meminfo")
-                .ok()
-                .and_then(|s| {
-                    s.lines().find_map(|l| {
-                        l.strip_prefix("MemTotal:")
-                            .and_then(|v| v.split_whitespace().next())
-                            .and_then(|v| v.parse::<u64>().ok())
-                    })
-                })
-                .map(|kb| format!("{} Gio", kb / 1024 / 1024))
-                .unwrap_or_else(|| "À détecter".into());
-            (cpu, ram)
-        };
-        #[cfg(not(target_os = "linux"))]
-        let (cpu, ram) = (
-            std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_else(|_| "À détecter".into()),
-            "À détecter".into(),
-        );
+        let (cpu, ram, gpu) = hardware();
         Self {
             screen,
-            scale,
             hz_measured,
             cpu,
             ram,
-            gpu: "Bientôt détecté".into(),
-            network: "Bientôt détecté".into(),
+            gpu,
         }
     }
     pub fn screen_label(&self) -> String {
+        let doubt = if self.hz_measured { "" } else { " environ" };
         format!(
-            "{} × {} · {} · {} Hz{} · échelle {:.0}%",
-            self.screen.width,
-            self.screen.height,
-            ratio(self.screen),
-            self.screen.hz,
-            if self.hz_measured { "" } else { " estimés" },
-            self.scale * 100.0
+            "{} × {}, {} Hz{doubt}",
+            self.screen.width, self.screen.height, self.screen.hz
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processor_names_are_shortened() {
+        for (raw, short) in [
+            ("AMD Ryzen 7 5800X 8-Core Processor", "AMD Ryzen 7 5800X"),
+            (
+                "Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz",
+                "Intel Core i9-9900K",
+            ),
+            (
+                "13th Gen Intel(R) Core(TM) i7-13700K",
+                "13th Gen Intel Core i7-13700K",
+            ),
+        ] {
+            assert_eq!(short_cpu(raw), short);
+        }
     }
 }

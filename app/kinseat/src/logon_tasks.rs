@@ -44,9 +44,9 @@ pub fn sort(tasks: &mut [LogonTask]) {
 
 pub fn count_label(n: usize) -> String {
     if n == 1 {
-        "1 programme s'ouvre sur votre écran à chaque démarrage de place".into()
+        "1 programme s'ouvre sur ton écran à chaque démarrage de place".into()
     } else {
-        format!("{n} programmes s'ouvrent sur votre écran à chaque démarrage de place")
+        format!("{n} programmes s'ouvrent sur ton écran à chaque démarrage de place")
     }
 }
 

@@ -838,7 +838,7 @@ const PAIR_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Error text of a pairing the user abandoned; the interface ignores it.
 pub const PAIR_CANCELLED: &str = "Association annulée.";
-const ALREADY_PAIRED_UNCONFIRMED: &str = "Association non confirmée : la place signale cet appareil comme déjà associé sans valider ce code. Sur le PC hôte, retirez l'appareil dans Appareils, puis relancez l'association.";
+const ALREADY_PAIRED_UNCONFIRMED: &str = "Association non confirmée : la place signale cet appareil comme déjà associé sans valider ce code. Sur le PC hôte, retire l'appareil dans Appareils, puis relance l'association.";
 
 pub fn pair(engine: Engine, place: Place, pin: String, tx: Sender<Event>, cancel: Arc<AtomicBool>) {
     thread::spawn(move || {
@@ -884,7 +884,7 @@ fn pair_blocking(
     let failure = || {
         let log = new_log();
         if log.contains("Incorrect PIN") {
-            Some("Code incorrect : la place a refusé le code. Relancez l'association et saisissez le nouveau code sur le PC hôte.".to_owned())
+            Some("Code incorrect : la place a refusé le code. Relance l'association et saisis le nouveau code sur le PC hôte.".to_owned())
         } else if log.contains("Failed to connect to") {
             Some(format!("Connexion impossible à la place {}.", place.host()))
         } else {
@@ -927,7 +927,7 @@ fn pair_blocking(
                 return if paired_cert(&uuid).is_some_and(|c| Some(&c) != before.as_ref()) {
                     Ok(())
                 } else {
-                    Err("Association non confirmée par la place. Vérifiez le code saisi sur le PC hôte puis réessayez.".into())
+                    Err("Association non confirmée par la place. Vérifie le code saisi sur le PC hôte puis réessaie.".into())
                 };
             }
             Ok(None) => {}

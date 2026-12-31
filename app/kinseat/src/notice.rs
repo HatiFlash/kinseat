@@ -71,9 +71,9 @@ pub fn validate(minutes: &str, message: &str) -> Result<u32, &'static str> {
     let minutes = minutes
         .trim()
         .parse::<u32>()
-        .map_err(|_| "Saisissez un nombre de minutes valide")?;
+        .map_err(|_| "Saisis un nombre de minutes valide")?;
     if !(1..=120).contains(&minutes) {
-        return Err("Choisissez de 1 à 120 minutes");
+        return Err("Choisis de 1 à 120 minutes");
     }
     if message.trim().is_empty() || message.chars().count() > 220 {
         return Err("Le message doit contenir de 1 à 220 caractères");
@@ -84,9 +84,9 @@ pub fn validate(minutes: &str, message: &str) -> Result<u32, &'static str> {
 pub fn seat_error(error: &str) -> String {
     match error.split(':').next().unwrap_or("") {
         "conflict" => "Ce membre a déjà une place, la limite de places est atteinte, ou la place est occupée".into(),
-        "not_found" => "Compte ou place introuvable : actualisez la liste".into(),
+        "not_found" => "Compte ou place introuvable : actualise la liste".into(),
         "invalid_params" => "Nom ou mot de passe refusé (lettres sans accent, chiffres, - ou _ ; mot de passe non vide)".into(),
-        "unavailable" => "Le service n’a pas pu terminer l’opération : consultez le journal (Paramètres › Assistance)".into(),
+        "unavailable" => "Le service n’a pas pu terminer l’opération : consulte le journal (Paramètres › Application)".into(),
         _ => service_error(error),
     }
 }
@@ -95,7 +95,7 @@ pub fn seat_error(error: &str) -> String {
 pub fn action_error(error: &str) -> String {
     let (code, message) = error.split_once(':').unwrap_or((error, ""));
     match code {
-        "conflict" => "La place est occupée par une autre opération, ou elle n’est plus dans le bon état. Réessayez dans quelques secondes.".into(),
+        "conflict" => "La place est occupée par une autre opération, ou elle n’est plus dans le bon état. Réessaie dans quelques secondes.".into(),
         // Le service explique en français quelle mémoire manque et quoi faire.
         "insufficient_vram" if !message.trim().is_empty() => message.trim().into(),
         "unavailable" | "internal_error" => {

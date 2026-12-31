@@ -20,8 +20,85 @@ pub fn budget_with_reserve(reserve: u64) -> GpuBudget {
 pub fn lightening_report() -> LighteningReport {
     serde_json::from_value(serde_json::json!({"settings":{"emptyDesktop":true,"blockStartupApps":true,"blockVendorUtilities":true,"closeWindhawkTray":true},"stoppedProcesses":[{"name":"iCUE.exe","category":"utilitaire constructeur","at":"2026-11-18T18:05:00Z"}],"blockedStartupEntries":["Utilitaire constructeur"]})).expect("rapport fictif")
 }
+/// Catalogue de démonstration ; `KINSEAT_DEMO_LIBRARY` : « vide » ou « plein ».
 pub fn library() -> Library {
-    serde_json::from_value(serde_json::json!({"scannedAt":"2026-11-18T18:00:00Z","games":[{"id":"steam:demo","name":"Jeu familial (fictif)","source":"Steam","installPath":"C:\\Jeux\\Exemple","launchUri":"steam://rungameid/demo","assignedTo":["Camille"]},{"id":"manual:demo","name":"Jeu coopératif (fictif)","source":"manual","installPath":"C:\\Jeux\\Exemple2","exePath":"C:\\Jeux\\Exemple2\\jeu.exe","assignedTo":["Yanis","Léa"]}]})).expect("bibliothèque fictive")
+    let mode = std::env::var("KINSEAT_DEMO_LIBRARY").unwrap_or_default();
+    let full = mode == "plein";
+    let games: Vec<serde_json::Value> = [
+        ("252950", "Rocket League", vec!["Camille", "Yanis", "Léa"]),
+        ("1426210", "It Takes Two", vec!["Camille", "Léa"]),
+        ("413150", "Stardew Valley", vec!["Camille", "Léa"]),
+        ("620", "Portal 2", vec!["Camille", "Yanis"]),
+        ("367520", "Hollow Knight", vec!["Camille"]),
+        ("1145360", "Hades", vec!["Camille", "Yanis"]),
+        ("105600", "Terraria", vec!["Yanis"]),
+        ("268910", "Cuphead", vec![]),
+        ("322330", "Don't Starve Together", vec!["Camille"]),
+        ("1172470", "Apex Legends", vec![]),
+        ("588650", "Dead Cells", vec!["Camille"]),
+        ("646570", "Slay the Spire", vec![]),
+        ("504230", "Celeste", vec!["Camille"]),
+        ("814380", "Sekiro: Shadows Die Twice", vec![]),
+        ("1091500", "Cyberpunk 2077", vec!["Camille"]),
+        ("294100", "RimWorld", vec![]),
+        ("427520", "Factorio", vec!["Camille"]),
+        ("1794680", "Vampire Survivors", vec!["Camille"]),
+        ("739630", "Phasmophobia", vec![]),
+        ("945360", "Among Us", vec!["Camille"]),
+        ("381210", "Dead by Daylight", vec![]),
+        ("548430", "Deep Rock Galactic", vec!["Camille"]),
+        ("892970", "Valheim", vec![]),
+        ("526870", "Satisfactory", vec!["Camille"]),
+    ]
+    .into_iter()
+    .take(match mode.as_str() {
+        "vide" => 0,
+        "plein" => 24,
+        _ => 8,
+    })
+    .map(|(id, name, players)| {
+        serde_json::json!({
+            "id": format!("steam:{id}"), "name": name, "source": "steam",
+            "installPath": format!("C:\\Jeux\\Steam\\{name}"),
+            "launchUri": format!("steam://rungameid/{id}"),
+            "assignedTo": players,
+            "access": if full && id == "945360" { serde_json::json!({"Camille":"denied"}) } else { serde_json::json!({}) }
+        })
+    })
+    .collect();
+    serde_json::from_value(serde_json::json!({"scannedAt":"2026-11-18T18:00:00Z","games":games}))
+        .expect("bibliothèque fictive")
+}
+
+/// `KINSEAT_DEMO_APPS=reel` : les vraies applications de ce PC, pour juger l'affichage.
+pub fn real_apps() -> bool {
+    std::env::var("KINSEAT_DEMO_APPS").is_ok_and(|v| v == "reel")
+}
+
+pub fn apps() -> Vec<crate::apps::App> {
+    if std::env::var("KINSEAT_DEMO_LIBRARY").is_ok_and(|v| v == "vide") {
+        return Vec::new();
+    }
+    [
+        r"C:\Emulateurs\Ryujinx\Ryujinx.exe",
+        r"C:\Emulateurs\Cemu\Cemu.exe",
+        r"C:\Emulateurs\Dolphin\Dolphin.exe",
+        r"C:\Emulateurs\PCSX2\pcsx2-qt.exe",
+        r"C:\Program Files\Mozilla Firefox\firefox.exe",
+        r"C:\Program Files\LibreOffice\program\swriter.exe",
+        r"C:\Program Files\VideoLAN\VLC\vlc.exe",
+    ]
+    .into_iter()
+    .filter_map(|exe| {
+        let (name, kind, about) = crate::apps::known(exe)?;
+        Some(crate::apps::App {
+            name: name.into(),
+            exe: exe.into(),
+            kind,
+            about,
+        })
+    })
+    .collect()
 }
 
 pub fn notices() -> Vec<Notice> {

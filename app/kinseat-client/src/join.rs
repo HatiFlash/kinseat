@@ -354,7 +354,7 @@ pub fn classify(reply: &StatusReply) -> Step {
                 .filter(|m| !m.is_empty())
                 .unwrap_or_else(|| "L'association a échoué sur le PC hôte.".into()),
         ),
-        _ => Step::Failed("État de demande inconnu : mettez Kinseat à jour.".into()),
+        _ => Step::Failed("État de demande inconnu : mets Kinseat à jour.".into()),
     }
 }
 
@@ -414,7 +414,7 @@ fn sleep_unless_cancelled(total: Duration, cancel: &AtomicBool) -> bool {
 
 fn http_failure(code: u16, body: &str) -> String {
     match code {
-        429 => "Ce PC a trop de demandes en attente. Réessayez dans quelques minutes.".into(),
+        429 => "Ce PC a trop de demandes en attente. Réessaie dans quelques minutes.".into(),
         400 | 422 => "Le PC a rejeté la demande (informations invalides).".into(),
         404 => "Le PC ne reconnaît plus cette demande.".into(),
         _ => parse_status(body)

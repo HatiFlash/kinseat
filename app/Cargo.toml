@@ -1,5 +1,5 @@
 [workspace]
-members = ["kinseat-ipc", "kinseat", "kinseat-agent", "kinseat-preflight", "kinseat-setup", "kinseat-client", "kinseat-client-setup", "kinseat-update"]
+members = ["kinseat-ipc", "kinseat", "kinseat-agent", "kinseat-preflight", "kinseat-setup", "kinseat-client", "kinseat-client-setup", "kinseat-update", "kinseat-ui"]
 resolver = "2"
 
 [workspace.package]
