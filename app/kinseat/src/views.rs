@@ -224,7 +224,47 @@ pub enum SeatIntent {
 }
 
 /// « 2026-11-13T18:00:00Z » → « 13/11 à 18:00 » (affichage court, sans dépendance de date).
+/// « 2026-12-31T17:36:12Z » → « 2026-12-31T18:36:12 » : le service parle en UTC, l'écran en heure du PC.
+pub fn local_time(iso: &str) -> String {
+    #[cfg(windows)]
+    if let Some(local) = to_local(iso) {
+        return local;
+    }
+    iso.to_owned()
+}
+
+#[cfg(windows)]
+fn to_local(iso: &str) -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::SYSTEMTIME, System::Time::SystemTimeToTzSpecificLocalTime,
+    };
+    if !iso.ends_with('Z') && !iso.ends_with("+00:00") {
+        return None;
+    }
+    let part = |range: std::ops::Range<usize>| iso.get(range)?.parse::<u16>().ok();
+    let utc = SYSTEMTIME {
+        wYear: part(0..4)?,
+        wMonth: part(5..7)?,
+        wDayOfWeek: 0,
+        wDay: part(8..10)?,
+        wHour: part(11..13)?,
+        wMinute: part(14..16)?,
+        wSecond: part(17..19)?,
+        wMilliseconds: 0,
+    };
+    let mut local = utc;
+    // SAFETY: deux structures valides ; sans fuseau donné, Windows prend celui du PC.
+    let done = unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) };
+    (done != 0).then(|| {
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+            local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute, local.wSecond
+        )
+    })
+}
+
 pub fn short_time(iso: &str) -> String {
+    let iso = &local_time(iso);
     let (date, time) = iso.split_once('T').unwrap_or((iso, ""));
     let mut d = date.split('-');
     match (d.next(), d.next(), d.next(), time.get(0..5)) {
@@ -308,7 +348,9 @@ mod tests {
     }
     #[test]
     fn short_time_formats() {
-        assert_eq!(short_time("2026-11-13T18:05:00Z"), "13/11 à 18:05");
+        // Sans « Z », l'heure est déjà locale : le résultat ne dépend pas du fuseau du PC de test.
+        assert_eq!(short_time("2026-11-13T18:05:00"), "13/11 à 18:05");
+        assert!(short_time("2026-11-13T12:05:00Z").contains(":05"));
         assert_eq!(short_time("bizarre"), "bizarre");
     }
 }

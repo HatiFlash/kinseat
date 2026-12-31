@@ -694,6 +694,29 @@ pub fn parse_response<T: serde::de::DeserializeOwned>(line: &[u8], id: u64) -> i
     }
 }
 
+/// Patience quand le service est occupé.
+#[cfg(windows)]
+const PIPE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Le service n'ouvre qu'un accès à la fois : entre deux, Windows répond « occupé » (231).
+/// Aucune demande n'est encore partie, on peut donc réessayer sans rien faire deux fois.
+#[cfg(any(windows, test))]
+fn when_free<T>(
+    patience: std::time::Duration,
+    mut open: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    const BUSY: i32 = 231;
+    let start = std::time::Instant::now();
+    loop {
+        match open() {
+            Err(error) if error.raw_os_error() == Some(BUSY) && start.elapsed() < patience => {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            result => return result,
+        }
+    }
+}
+
 #[cfg(windows)]
 pub fn call<T: serde::de::DeserializeOwned>(method: &str, id: u64) -> io::Result<T> {
     call_with(method, Value::Object(Default::default()), id)
@@ -706,10 +729,12 @@ pub fn call_with<T: serde::de::DeserializeOwned>(
     id: u64,
 ) -> io::Result<T> {
     use std::io::{Read, Write};
-    let mut pipe = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(PIPE_NAME)?;
+    let mut pipe = when_free(PIPE_WAIT, || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(PIPE_NAME)
+    })?;
     let request = serde_json::to_vec(&Request { id, method, params })?;
     if request.len() + 1 > MAX_LINE_BYTES {
         return Err(io::Error::new(
@@ -738,6 +763,30 @@ pub fn call_with<T: serde::de::DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn busy_service_is_retried_but_other_errors_are_not() {
+        let patience = std::time::Duration::from_secs(5);
+        let mut left = 3;
+        let opened = when_free(patience, || {
+            left -= 1;
+            if left > 0 {
+                Err(io::Error::from_raw_os_error(231))
+            } else {
+                Ok("ouvert")
+            }
+        });
+        assert_eq!(opened.unwrap(), "ouvert");
+        let mut tries = 0;
+        let missing = when_free(patience, || -> io::Result<()> {
+            tries += 1;
+            Err(io::Error::from_raw_os_error(2))
+        });
+        assert_eq!((missing.unwrap_err().raw_os_error(), tries), (Some(2), 1));
+        let busy = when_free(std::time::Duration::ZERO, || -> io::Result<()> {
+            Err(io::Error::from_raw_os_error(231))
+        });
+        assert_eq!(busy.unwrap_err().raw_os_error(), Some(231));
+    }
     #[test]
     fn join_accept_omits_null_and_sends_custom_fields() {
         let standard = join_accept_request(51, "req", "seat", &GraphicsChoice::preset("Quality"));

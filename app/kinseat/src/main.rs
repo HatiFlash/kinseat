@@ -964,6 +964,10 @@ impl Kinseat {
     }
     fn read_events(&mut self, ctx: &egui::Context) {
         while let Some(event) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            // Une capture attend que la page ait reçu ses données, puis ses images.
+            if !matches!(event, Event::Snapshot { .. }) {
+                self.screenshot_frames = 0;
+            }
             match event {
                 Event::Snapshot {
                     seats,
@@ -989,7 +993,11 @@ impl Kinseat {
                     match seats {
                         Ok((s, browser)) => {
                             self.desktop_browser = browser;
-                            if matches!(self.page, Page::Devices | Page::Overview) && !self.demo {
+                            if matches!(
+                                self.page,
+                                Page::Devices | Page::Overview | Page::Seats | Page::Members
+                            ) && !self.demo
+                            {
                                 let every = Duration::from_secs(if self.page == Page::Devices {
                                     10
                                 } else {
@@ -1786,7 +1794,7 @@ impl Kinseat {
                             if f.live && f.age_seconds.unwrap_or(0.0) <= 3.0 {
                                 ("En direct".into(), theme::OK)
                             } else {
-                                let time = f.captured_at_utc.as_deref().and_then(|s| s.get(11..19)).unwrap_or("--:--:--");
+                                let time = f.captured_at_utc.as_deref().map(views::local_time).and_then(|s| s.get(11..19).map(str::to_owned)).unwrap_or_else(|| "--:--:--".into());
                                 (format!("Image du {time} — pas de direct"), theme::WARN)
                             }
                         } else { ("Démarrage de l'aperçu…".into(), theme::WARN) };
@@ -3052,6 +3060,13 @@ impl eframe::App for Kinseat {
                                 }
                             }
                             Page::Settings => {
+                                // Ouverte par un raccourci (mise à jour, bandeau) : charger comme par l'onglet.
+                                if self.diagnostic_level.is_none()
+                                    && !self.diagnostic_pending
+                                    && self.diagnostic_error.is_none()
+                                {
+                                    self.open_page(Page::Settings);
+                                }
                                 if self.show_indicator.is_none()
                                     && !self.settings_pending
                                     && !self.demo

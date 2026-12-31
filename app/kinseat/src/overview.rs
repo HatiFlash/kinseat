@@ -477,7 +477,7 @@ fn system_panel(ui: &mut egui::Ui, health: &Health) {
         if let Some(disk) = disk {
             stat(
                 ui,
-                &format!("Disque {}", disk.name),
+                &format!("Disque {}", disk.name.trim_end_matches('\\')),
                 &format!("{:.0} Go libres", disk.free_mb as f64 / 1024.0),
                 if disk.used_percent >= 90 {
                     t::WARN

@@ -139,10 +139,15 @@ fn steam_cover(id: &str) -> Option<ColorImage> {
             .map(|entry| entry.path())
             .filter(|path| path.is_dir()),
     );
-    let file = ["library_600x900.jpg", "library_capsule.jpg", "header.jpg"]
-        .iter()
-        .flat_map(|name| folders.iter().map(move |folder| folder.join(name)))
-        .find(|path| path.is_file())?;
+    let file = [
+        "library_600x900.jpg",
+        "library_capsule.jpg",
+        "header.jpg",
+        "library_header.jpg",
+    ]
+    .iter()
+    .flat_map(|name| folders.iter().map(move |folder| folder.join(name)))
+    .find(|path| path.is_file())?;
     let image = image::open(file).ok()?;
     let image = image.thumbnail(300, 450).to_rgba8();
     Some(ColorImage::from_rgba_unmultiplied(
